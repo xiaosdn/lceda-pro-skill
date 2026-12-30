@@ -1,0 +1,12 @@
+{
+  "name": "lceda-pro",
+  "displayName": "嘉立创 EDA 专业版 (JLCEDA Pro)",
+  "version": "1.0.0",
+  "logo": "assets/logo.jpg",
+  "description": "基于官方原生 MCP (stdio) 的嘉立创 EDA 专业版全栈 AI 硬件设计插件（v1.0.0）：内置 5 个可复用 JS 引擎脚本（4L 规则/Rip-up&Retry 正交 A* 布线/DRC 诊断/丝印自动归位/2D+3D 光追导出）、黄金电路积木与紧凑基础库 BOM 模板、紧凑美学手册与独立硬件总工审图 Agent。",
+  "suggestedPrompts": [
+    "使用内置 scripts/ 引擎按 4 层双面贴装紧凑美学与零自动布线标准，设计 <= 40×35mm 的 ESP32-S3 小智板并出 2D/3D 评分",
+    "检查嘉立创 EDA 连接状态并对当前工程运行 drc_diagnose_and_fix.js、eprj3 深度体检与硬件/美学双审图",
+    "按 golden-blocks-bom.md 的 0402/SOT-23-5 模板批量检索立创基础库真实器件，或从 PDF 数据手册建库"
+  ]
+}
