@@ -68,8 +68,8 @@ lceda-pro-skill/
    - 宿主平台差异配置见 [docs/MULTI_HOST_SETUP.md](docs/MULTI_HOST_SETUP.md)。
 3. 校验桥接健康与脚本语法：
    ```powershell
-   # 检查 JS 引擎脚本语法
-   Get-ChildItem skills/lceda-pcb-design/scripts/*.js | ForEach-Object { node --check $_.FullName }
+   # 检查 JS 引擎脚本语法（scripts/*.js 为 lceda-pro invoke 的 async 函数体，需按 AsyncFunction 校验）
+   node -e "const fs=require('fs'),p=require('path'),d='skills/lceda-pcb-design/scripts',AF=Object.getPrototypeOf(async function(){}).constructor;for(const f of fs.readdirSync(d).filter(x=>x.endsWith('.js'))){new AF('eda','args',fs.readFileSync(p.join(d,f),'utf8'));console.log('OK',f)}"
 
    # 检查嘉立创 CLI / MCP 连接（Windows PowerShell 需加 | Out-String 捕获标准输出）
    lceda-pro doctor | Out-String
