@@ -60,7 +60,7 @@ lceda-pro-skill/
 
 1. 克隆仓库并检查 `lceda-pro` 可执行文件路径：
    ```powershell
-   git clone <YOUR_GITHUB_REPO_URL>
+   git clone https://github.com/xiaosdn/lceda-pro-skill.git
    cd lceda-pro-skill
    ```
 2. 默认 `mcp_config.json` 使用通用命令 `"lceda-pro"`（依赖系统 `PATH`）：
