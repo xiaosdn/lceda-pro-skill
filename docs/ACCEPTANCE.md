@@ -1,0 +1,21 @@
+# 目标验收表（Acceptance Matrix）
+
+本表逐项对应报名立项提交的 `项目目标简述`，所有状态以当前实际运行证据为准。
+
+## 一、核心目标验收
+
+| ID | 立项目标 | 验收标准 | 对应模块 / 文件 | 当前状态 | 备注 / 待办 |
+| --- | --- | --- | --- | --- | --- |
+| G1 | 硬编码 `JLC04161H` 4 层免费打样规则实现双面紧凑布局 | ≤ `100×100 mm`、`0.09 mm` 线宽间距、`0.20×0.45 mm` 过孔、免费过孔塞油、禁用 4L 收费盘中孔；4L 双面布局面积目标 `1.2×–1.6×` | `skills/lceda-pcb-design/scripts/apply_4layer_jlc_rules.js`、`skills/lceda-pcb-design/references/compact-aesthetics-playbook.md`、`rules/AGENTS.md` | **已实现** | 脚本通过 `node --check`，需在 Case 1/2 中归档规则生效截图与 JSON 日志 |
+| G2 | 禁用自动布线，确定性正交 A\* + Rip-up & Retry 实现 0 飞线 0 DRC | 不调用 `autoRouting` / `startAutoRouting`；交错 `4.0 mil` 扇出、`__NONET__` 避障、`viaBlock` 保护、天线与 USB 槽孔挖空铺铜；最终 `ratlines = 0`、`DRC Error = 0` | `skills/lceda-pcb-design/scripts/route_ortho_astar.js`、`skills/lceda-pcb-design/scripts/drc_diagnose_and_fix.js` | **待 0-DRC 收口** | 引擎代码已就绪；Case 2 小智 `40.0×34.0 mm` 原型已走通 `44/44` 对，尚余 `ratlines: 8`、`drcTotal: 61`（`Safe Spacing: 45` / `No Connection: 15` / `Netlist Error: 1`） |
+| G3 | 真实 LCSC 基础/优选库料号校验与规格书建库，消除伪 C 号幻觉 | 禁止虚构 `Cxxxxxx`；识别并拦截 `/^C99\d{7,}$/` 等社区伪编号；缺失/未验证料号显式标红 | `skills/lceda-bom-sourcing/SKILL.md`、`skills/lceda-bom-sourcing/references/golden-blocks-bom.md`、`agents/datasheet-librarian.md` | **已实现** | 已固化 6 大黄金积木及 `batchSearchDevices` 模板；已实测锚点 `C165948` / `C2827654` / `C6186` |
+| G4 | 独立 `hardware-reviewer` 预投板审计 + 2D/3D 美观度评分门禁（≥8.5/10）+ 多模型实测 | 导出 2D + 3D 光追渲染并经 `read_file` 检查；独立输出 Blocker/Warning 与 5 维评分；同一版本通过 ≥2–3 家模型厂商实测 | `agents/hardware-reviewer.md`、`skills/lceda-pcb-design/scripts/capture_2d_3d.js`、`benchmarks/README.md` | **框架已实现 / 待实测** | 审图代理与截图脚本已就绪，待补齐 3 案例实测评分报告与多模型厂商对比日志 |
+
+## 二、正常与异常场景验收样例
+
+| 用例 | 场景类型 | 输入与操作 | 预期验收结果 | 当前状态 |
+| --- | --- | --- | --- | --- |
+| Case 1 | 正常 · 基础 | 锂电供电 Type-C 充电 555 呼吸灯板（需求 → 选型 → 布局 → 正交 A\* 布线） | 生成 `.eprj3` / 2D+3D 图，0 飞线 / 0 DRC，BOM 无伪 C 号 | **待运行** |
+| Case 2 | 正常 · 复杂 4 层 | 小智 ESP32-S3 AI 语音助手板（ESP32-S3 + MAX98357A + 麦 + 屏 + Type-C） | 约 `40×34 mm` 4L 双面贴装、天线净空挖空、0 飞线 / 0 DRC、输出 Gerber/BOM/CPL/STEP | **原型已建 / 待 0-DRC 收口** |
+| Case 3 | 异常 · 故障注入自愈 | 在 `.eprj3` 与 PCB 中故意注入未连接飞线、安全间距违规、伪 C 号（`C99xxxxxxx`）、孤立封装及缺失去耦电容 | `lceda-eprj3-doctor` + `drc_diagnose_and_fix.js` + `hardware-reviewer` 逐项精确检出并输出坐标/对象 ID，修复后复检归零 | **待运行** |
+| Case 4（边界） | 异常 · 拥塞与未验证料号 | 细间距高拥塞触发 Rip-up & Retry；输入未验证料号查询 | 不降级为 pad-grazing 硬挤，显式重试并输出未通对；未验证料号明确标红拦截，不静默放行 | **待归档日志**（逻辑已内置于 `route_ortho_astar.js` 与 `lceda-bom-sourcing`） |
