@@ -1,0 +1,141 @@
+# lceda-pro 嘉立创4层Skill
+
+> 参赛话题：**#嘉立创EDA AI生态热身赛**
+>
+> 参赛赛道：**AI Agent 赛道（Agent Skill / Workflow）** · 参赛项目名：`lceda-pro 嘉立创4层Skill` · 作者：王云
+
+面向嘉立创 EDA 专业版（`lceda-pro`）的全流程 AI 硬件设计 Agent Skill 与确定性正交 A\* 布线工具链。基于官方原生 **MCP (`stdio`)** + CLI 脚本桥接 + `.eprj3` 结构诊断，解决当前 AI 画板依赖自动布线导致飞线杂乱、板框臃肿、DRC 与伪 LCSC 料号报错频发、难以直接免费打样的痛点。
+
+---
+
+## 核心能力与架构
+
+- **零第三方桥接**：直连官方 `lceda-pro --mcp stdio` 与 CLI（`doc api` / `doc format` 动态探测接口）。
+- **硬编码 `JLC04161H` 4 层免费打样规则**：≤ `100×100 mm`、`0.09 mm` 线宽间距、`0.20×0.45 mm` 过孔、免费过孔塞油与狗骨扇出，禁用 4L 收费盘中孔。
+- **禁用自动布线**：内置参数化正交 A\* 布线引擎（交错 `4.0 mil` 细间距扇出、`__NONET__` 空脚避障、`viaBlock` 保护、Rip-up & Retry 拆线重试、天线与 USB 槽孔双挖空铺铜）。
+- **双审闭环**：`lceda-eprj3-doctor` 体检 + `drc_diagnose_and_fix.js` 坐标定位 + `hardware-reviewer` 独立总工审图 + 2D/3D 光追美学评分门禁（目标 ≥ `8.5/10`）。
+- **防伪料号**：优先检索 LCSC 基础库/优选库真实 `Cxxxxxx` 编号，禁止虚构或将伪 C 号静默放行。
+
+```text
+lceda-pro-skill/
+├── plugin.json                                             # 插件清单与快捷提示词 (v1.0.0)
+├── mcp_config.json                                         # 通用 MCP stdio 配置（不硬编码本机路径）
+├── rules/AGENTS.md                                         # 9 条常驻工程护栏规则
+├── agents/
+│   ├── datasheet-librarian.md                              # PDF 数据手册建库专员
+│   └── hardware-reviewer.md                                # 独立总工预投板审计 + 美学评分
+├── skills/
+│   ├── lceda-pro/SKILL.md                                  # 总控闭环工作流
+│   ├── lceda-eprj3-doctor/SKILL.md                         # .eprj3 格式校验与深度体检
+│   ├── lceda-bom-sourcing/
+│   │   ├── SKILL.md                                        # 基础库/紧凑封装选型与建库
+│   │   └── references/golden-blocks-bom.md                 # 6 大黄金积木 + batchSearchDevices 模板
+│   └── lceda-pcb-design/
+│       ├── SKILL.md                                        # 原理图 -> 紧凑 4L/2L PCB -> 生产文件
+│       ├── references/compact-aesthetics-playbook.md       # 紧凑美学 + JLC04161H + API 避坑
+│       └── scripts/
+│           ├── apply_4layer_jlc_rules.js                   # 4 层叠层与嘉立创免费工艺规则
+│           ├── route_ortho_astar.js                        # Rip-up & Retry 正交 A* 布线引擎
+│           ├── drc_diagnose_and_fix.js                     # DRC 分组坐标诊断与飞线导出
+│           ├── silkscreen_tidy.js                          # 丝印自动归位与功能脚标
+│           └── capture_2d_3d.js                            # 2D 画布 + 3D 光追渲染导出
+├── cases/                                                  # 3 个可运行测试案例规范与验收记录
+├── benchmarks/                                             # 多模型厂商兼容性实测模板与日志
+└── docs/
+    ├── ACCEPTANCE.md                                       # 立项目标逐项验收表
+    └── MULTI_HOST_SETUP.md                                 # Antigravity / Claude Code / Codex 配置
+```
+
+---
+
+## 环境要求与安装
+
+### 前置依赖
+
+- **嘉立创 EDA 专业版桌面客户端**：`v4.1.70+`（`PCB_RayTracerEngine` 3D 光追导出需 `v4.1.79+`）
+- **Node.js**：用于校验 `scripts/*.js` 语法
+- **Git**：用于拉取与提交记录
+
+### 配置步骤
+
+1. 克隆仓库并检查 `lceda-pro` 可执行文件路径：
+   ```powershell
+   git clone <YOUR_GITHUB_REPO_URL>
+   cd lceda-pro-skill
+   ```
+2. 默认 `mcp_config.json` 使用通用命令 `"lceda-pro"`（依赖系统 `PATH`）：
+   - **Windows 指定绝对路径**：复制为本地 `mcp_config.local.json`（已 `.gitignore`），或在你使用的宿主配置中把 `command` 改为本机实际路径（例如 `C:/Program Files/lceda-pro/lceda-pro.exe` 或 `D:/lceda-pro/lceda-pro.exe`），统一使用正斜杠 `/`。
+   - 宿主平台差异配置见 [docs/MULTI_HOST_SETUP.md](docs/MULTI_HOST_SETUP.md)。
+3. 校验桥接健康与脚本语法：
+   ```powershell
+   # 检查 JS 引擎脚本语法
+   Get-ChildItem skills/lceda-pcb-design/scripts/*.js | ForEach-Object { node --check $_.FullName }
+
+   # 检查嘉立创 CLI / MCP 连接（Windows PowerShell 需加 | Out-String 捕获标准输出）
+   lceda-pro doctor | Out-String
+   lceda-pro session list | Out-String
+   ```
+
+### 常用运行命令（示例）
+
+```powershell
+# 1. 对 .eprj3 工程目录执行格式校验
+lceda-pro format validate "<path-to-project>/*.esch2" | Out-String
+lceda-pro format validate "<path-to-project>/*.epcb2" | Out-String
+
+# 2. 切换 4 层叠层并应用嘉立创 1oz 免费规则
+lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scripts/apply_4layer_jlc_rules.js" --args "{}" | Out-String
+
+# 3. 执行 Rip-up & Retry 确定性正交 A* 布线（禁用自动布线）
+lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scripts/route_ortho_astar.js" --args '{"boardWidth":40,"boardHeight":34}' | Out-String
+
+# 4. DRC 分组坐标诊断与飞线导出
+lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scripts/drc_diagnose_and_fix.js" --args '{"rebuildPours":true}' | Out-String
+
+# 5. 丝印整理与 2D/3D 审图导出
+lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scripts/silkscreen_tidy.js" --args '{"boardWidth":40,"boardHeight":34}' | Out-String
+lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scripts/capture_2d_3d.js" --args '{"include3D":true}' | Out-String
+```
+
+> 参数完整说明见 [skills/lceda-pcb-design/SKILL.md](skills/lceda-pcb-design/SKILL.md)。
+
+---
+
+## 目标验收表（概要）
+
+完整逐项映射见 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)。
+
+| 编号 | 立项核心目标 | 当前状态 | 关键证据 / 缺口 |
+| --- | --- | --- | --- |
+| G1 | 硬编码 `JLC04161H` 4 层免费打样规则实现双面紧凑布局 | **已实现** | `apply_4layer_jlc_rules.js`、`compact-aesthetics-playbook.md` |
+| G2 | 禁用自动布线，确定性正交 A\* + Rip-up & Retry 实现 0 飞线 0 DRC | **待 0-DRC 收口** | 引擎已就绪；小智 ESP32-S3 40×34mm 原型已走通 44/44 对，待清零剩余 `8 飞线 / 61 DRC` |
+| G3 | 真实 LCSC 基础/优选库料号校验与规格书建库，防伪 C 号 | **已实现** | `lceda-bom-sourcing`、`golden-blocks-bom.md`（锚点 `C165948`/`C2827654`/`C6186`） |
+| G4 | 独立 `hardware-reviewer` 预投板审计 + 2D/3D 评分门禁 + 多模型实测 | **框架已实现 / 待实测** | `hardware-reviewer.md`、`capture_2d_3d.js`、`benchmarks/README.md` |
+
+---
+
+## 3 个可运行测试案例
+
+说明与验收标准见 [cases/README.md](cases/README.md)：
+
+| 案例 | 类型 | 说明 | 当前状态 |
+| --- | --- | --- | --- |
+| [case1-555-breathing-led](cases/case1-555-breathing-led/README.md) | 正常 · 基础 | 锂电供电 Type-C 充电 555 呼吸灯板，端到端 0 DRC | 待运行 |
+| [case2-xiaozhi-esp32s3-4layer](cases/case2-xiaozhi-esp32s3-4layer/README.md) | 正常 · 复杂 4 层 | 小智 ESP32-S3 AI 语音助手（40×34mm 4L 双面贴装） | 原型已建（待收口 `8 飞线 / 61 DRC` → `0`） |
+| [case3-fault-injection-doctor](cases/case3-fault-injection-doctor/README.md) | 异常 · 自愈验证 | 故障注入（飞线/间距冲突/伪 C 号/孤立封装）检出与修复 | 待运行 |
+
+---
+
+## 多模型厂商兼容性实测
+
+计划使用同一插件版本与上述 3 个案例在以下厂商完成验证，记录见 [benchmarks/README.md](benchmarks/README.md)：
+
+- **Google**（Google Antigravity / Gemini）— 待归档实测日志
+- **Anthropic**（Claude Code）— 待归档实测日志
+- **OpenAI**（Codex）— 待归档实测日志
+
+---
+
+## License
+
+[MIT](LICENSE) © 2026 Wang Yun
