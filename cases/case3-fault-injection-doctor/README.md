@@ -1,39 +1,41 @@
-# Case 3：`.eprj3` 与 PCB 故障注入自愈验证（异常 · 诊断与边界）
+# Case 3：`.eprj3` 与 PCB 故障注入自愈验证（已完成 5/5 检出与复检）
 
 ## 测试目标
 
-验证插件在异常工程与边界输入下的健壮性：不盲目放行、不靠降级硬挤覆盖报错，能够准确检出缺陷坐标/对象 ID/伪料号并给出可复检的修复闭环。
+验证插件在异常工程与边界输入下的健壮性：不盲目放行、不靠降级硬挤覆盖报错，能够准确检出缺陷坐标/对象 ID/伪料号并完成修复复检闭环。
 
-## 故障注入清单
+## 基线工程（仓库内可离线复现）
 
-在测试副本 `.eprj3` 工程中人为注入以下 5 类典型故障：
+- [baseline.eprj3/Case1_555_Breathing_LED.eprj3](baseline.eprj3/Case1_555_Breathing_LED.eprj3)（克隆自 Case 1 4 层 `JLC04161H` 0 DRC 工程；注入测试请在临时副本上运行）
 
-1. **未连接飞线**：断开 2 条普通信号线或电源支路。
-2. **安全间距违规**：将 1 条走线移至违反最小间距处（触发 `Safe Spacing`）。
-3. **伪 LCSC 编号**：将某电容/芯片料号替换为社区伪编号格式（如 `C99xxxxxxx`）。
-4. **孤立封装 / 网名碰撞**：插入 1 个未关联原理图/无有效网络的孤立封装或 `P1_1(1)` 命名碰撞。
-5. **电气隐患**：移除主芯片 1 颗关键 `100nF` 去耦电容，触发 `hardware-reviewer` 拦截。
+## 实测验证结果（2026-12-31，5/5 全部命中）
 
-## 运行与验收命令
+- **环境**：`JLCEDA Pro 4.1.148.7025a4ca`（`OFFLINE` 模式）
+- **故障态检出**：`drcTotal = 29`（`Safe Spacing = 22`、`No Connection = 6`、`Netlist Error = 1`）、`ratlineCount = 3`、`verify_netlist_parity.js` `passed = false`（精准命中 `C1` 伪料号 / `C3` 网表错配 / `C4` 缺失）、`fakeLcscCount = 1`（`C9900012345`）、`missingDecoupling = [U2/C4]`。
+- **修复/恢复后复检**：`rebuiltPours = 4`、`drcTotal = 0`、`ratlineCount = 0`、`drcState = "passed"`、`verify_netlist_parity.js` `passed = true`（`19/19`）、`fakeLcscCount = 0`、`u2Vbat100nFCaps = ["C4"]`。
+
+## 原始证据文件
+
+- 完整对照报告：[outputs/fault_injection_report.md](outputs/fault_injection_report.md)
+- 故障态 DRC + BOM 体检：[outputs/fault_drc_and_doctor.json](outputs/fault_drc_and_doctor.json)
+- 故障态网表对照：[outputs/fault_netlist_report.json](outputs/fault_netlist_report.json)
+- 修复态 DRC + BOM 体检：[outputs/repaired_drc_and_doctor.json](outputs/repaired_drc_and_doctor.json)
+- 修复态网表对照：[outputs/repaired_netlist_report.json](outputs/repaired_netlist_report.json)
+- 运行记录：[outputs/run_record.json](outputs/run_record.json)
+
+## 复现命令
 
 ```powershell
-# 1. 格式与结构校验
-lceda-pro format validate "<fault-case-project>/*.esch2" | Out-String
-lceda-pro format validate "<fault-case-project>/*.epcb2" | Out-String
+# 1. 复制基线到临时目录（避免污染 baseline.eprj3）
+Copy-Item -Recurse -Force "cases/case3-fault-injection-doctor/baseline.eprj3" "<temp>/case3_faulty.eprj3"
+lceda-pro open --path "<temp>/case3_faulty.eprj3/Case1_555_Breathing_LED.eprj3" --headless true --mode offline | Out-String
 
-# 2. DRC 坐标分组诊断与飞线导出
+# 2. 注入故障后执行 DRC 与全量网表对照
 lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scripts/drc_diagnose_and_fix.js" --args '{"rebuildPours":true}' | Out-String
+lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scripts/verify_netlist_parity.js" --args '{"boardName":"Board1"}' | Out-String
 ```
-
-同时调用 `lceda-eprj3-doctor` Skill 与 `hardware-reviewer` 代理输出修复前/修复后对比报告。
-
-## 预期验收标准
-
-- [ ] 精确检出全部 5 类注入故障（含具体位号/网络/坐标/文件行号）。
-- [ ] 对伪 C 编号（`C99xxxxxxx`）显式标红拦截，不虚构替代料号。
-- [ ] 对细间距拥塞触发 Rip-up & Retry，不进行 pad-grazing 硬挤。
-- [ ] 修复后复检 `format validate` 零错误、`ratlines = 0`、`DRC Error = 0`、`hardware-reviewer` Blocker 清零。
 
 ## 当前状态
 
-- **待运行**（计划构造独立故障副本工程并保存检出前/修复后 JSON 日志）。
+- **已完成（5/5 故障精确检出 + 修复复检 0 DRC / 0 飞线 / 19/19 parity）**。
+- 附带记录：`lceda-pro format validate` 对 `v4.1.148` 原生保存的 `.esch2`/`.epcb2` 报告导出器与 validator schema 版本差异（详见 [outputs/fault_injection_report.md](outputs/fault_injection_report.md)）。

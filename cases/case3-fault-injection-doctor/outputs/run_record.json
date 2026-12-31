@@ -1,0 +1,50 @@
+{
+  "case": "case3-fault-injection-doctor",
+  "date": "2026-12-31",
+  "environment": {
+    "os": "Windows",
+    "lceda_pro_version": "4.1.148.7025a4ca",
+    "mode": "OFFLINE",
+    "baseline_project": "cases/case3-fault-injection-doctor/baseline.eprj3/Case1_555_Breathing_LED.eprj3"
+  },
+  "faultsInjected": [
+    { "id": "F-01", "type": "Unconnected ratlines", "target": "Deleted 1 TIMING segment & 1 NE_OUT segment on PCB" },
+    { "id": "F-02", "type": "Safe spacing violation", "target": "Added colliding CHRG_N track (450,680)->(750,680) w=8mil L1" },
+    { "id": "F-03", "type": "Fake LCSC C-number", "target": "Mutated C1 supplierId from C19702 to C9900012345" },
+    { "id": "F-04", "type": "Netlist / orphan pad mismatch", "target": "Mutated C3.1 PCB pad net from TIMING to ORPHAN_NET" },
+    { "id": "F-05", "type": "Electrical decoupling hazard", "target": "Deleted U2 (NE555DR) 100nF VBAT decoupling cap C4" }
+  ],
+  "faultyDetection": {
+    "drcTotal": 29,
+    "drcState": "failed",
+    "ratlineCount": 3,
+    "safeSpacingCount": 22,
+    "noConnectionCount": 6,
+    "netlistErrorCount": 1,
+    "verifyNetlistParityPassed": false,
+    "verifyNetlistFlaggedRefs": ["C1", "C3", "C4"],
+    "fakeLcscDetected": [{ "ref": "C1", "supplierId": "C9900012345" }],
+    "missingDecouplingDetected": [{ "ic": "U2 (NE555DR)", "net": "VBAT", "expected": "100nF decoupling cap (C4) removed" }],
+    "hitRate": "5/5"
+  },
+  "postRepairVerification": {
+    "rebuiltPours": 4,
+    "drcTotal": 0,
+    "drcState": "passed",
+    "ratlineCount": 0,
+    "verifyNetlistParityPassed": true,
+    "componentCount": 19,
+    "fakeLcscCount": 0,
+    "u2Vbat100nFCaps": ["C4"],
+    "missingDecoupling": []
+  },
+  "artifacts": [
+    "baseline.eprj3/",
+    "outputs/fault_drc_and_doctor.json",
+    "outputs/fault_netlist_report.json",
+    "outputs/repaired_drc_and_doctor.json",
+    "outputs/repaired_netlist_report.json",
+    "outputs/fault_injection_report.md",
+    "outputs/run_record.json"
+  ]
+}

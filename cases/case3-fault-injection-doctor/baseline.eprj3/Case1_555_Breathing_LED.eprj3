@@ -1,0 +1,96 @@
+{
+  "name": "Case1_555_Breathing_LED",
+  "owner_uuid": "0819f05c4eef4c71ace90d822a990e87",
+  "creator_uuid": "0819f05c4eef4c71ace90d822a990e87",
+  "created_at": "2026-12-31 15:39:48",
+  "updated_at": "2026-12-31 15:39:48",
+  "modifier_uuid": "0819f05c4eef4c71ace90d822a990e87",
+  "content": "Li-ion Type-C 555 breathing LED 4L JLC04161H",
+  "archive": false,
+  "cbb_project": 0,
+  "thumb": "",
+  "ticket": 1,
+  "g_ticket": 1,
+  "boards": [],
+  "block_symbol_attrs_groups": {},
+  "default_sheet": "09bfc0a612531396",
+  "branch_uuid": "",
+  "pcb_count": 0,
+  "format": "folder",
+  "profile": {
+    "boards": {
+      "b1e5ee0edf241e2e": {
+        "uuid": "b1e5ee0edf241e2e",
+        "title": "Board1",
+        "zIndex": 1
+      }
+    },
+    "schematics": {
+      "5aab6b3c10012c52": {
+        "uuid": "5aab6b3c10012c52",
+        "name": "Schematic1_1",
+        "board": "b1e5ee0edf241e2e",
+        "source": "",
+        "version": "1798702925525",
+        "updateTime": 1798702925525
+      }
+    },
+    "sheets": {
+      "3a0c57db5a01d4d5": {
+        "uuid": "3a0c57db5a01d4d5",
+        "title": "P1",
+        "schematic_uuid": "5aab6b3c10012c52",
+        "zIndex": 1,
+        "source": "",
+        "version": "1798702925525",
+        "updateTime": 1798702925525
+      }
+    },
+    "pcbs": {
+      "180c915f23f1272d": {
+        "uuid": "180c915f23f1272d",
+        "title": "PCB1",
+        "board": "b1e5ee0edf241e2e",
+        "parent_uuid": "",
+        "source": "",
+        "version": "1798703197586",
+        "updateTime": 1798703197586
+      }
+    },
+    "panels": {
+      "8824546b09fad550": {
+        "uuid": "8824546b09fad550",
+        "title": "Panel1",
+        "zIndex": null
+      }
+    },
+    "blockSymbols": {},
+    "owner": {
+      "uuid": "0819f05c4eef4c71ace90d822a990e87"
+    },
+    "simSchematics": {},
+    "simulations": {}
+  },
+  "config": {
+    "defaultSheet": "09bfc0a612531396",
+    "settings": {
+      "UNIVERSAL": {
+        "dataType": "UNIVERSAL",
+        "data": {
+          "allowLibRename": true,
+          "defaultNetName": true,
+          "wireMultipleNet": true,
+          "netFlagCrossLayerConnection": true,
+          "netLabelCrossPageConnection": true,
+          "busGenerateNetClass": true,
+          "relevanceDisplayRow": "SINGLE",
+          "relevanceBelongSchPage": "NAME",
+          "relevanceLocation": "ZONE",
+          "multipartCrossLayer": true,
+          "nonElectronicAddIntoBom": false,
+          "nonElectronicUpdatePcb": false
+        }
+      }
+    }
+  }
+}
