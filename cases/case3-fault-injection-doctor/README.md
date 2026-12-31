@@ -16,7 +16,12 @@
 
 ## 原始证据文件
 
-- 基线 PCB 2D 图：[outputs/pcb_2d.png](outputs/pcb_2d.png)（与 Case 1 的基线 `PCB1.epcb2` SHA-256 完全一致；此图展示基线板，不代表注入故障后的画面）
+### 基线 PCB 2D 图
+
+下图展示故障注入前的基线板，与 Case 1 的 `PCB1.epcb2` 源文件 SHA-256 完全一致。它不代表注入故障后的板图。
+
+![Case 3 故障注入前的基线 PCB 2D 图](outputs/pcb_2d.png)
+
 - 完整对照报告：[outputs/fault_injection_report.md](outputs/fault_injection_report.md)
 - 故障态 DRC + BOM 体检：[outputs/fault_drc_and_doctor.json](outputs/fault_drc_and_doctor.json)
 - 故障态网表对照：[outputs/fault_netlist_report.json](outputs/fault_netlist_report.json)
