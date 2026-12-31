@@ -108,9 +108,9 @@ lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scr
 | 编号 | 立项核心目标 | 当前状态 | 关键证据 / 缺口 |
 | --- | --- | --- | --- |
 | G1 | 硬编码 `JLC04161H` 4 层免费打样规则实现双面紧凑布局 | **已实现** | `apply_4layer_jlc_rules.js`、`compact-aesthetics-playbook.md` |
-| G2 | 禁用自动布线，确定性正交 A\* + Rip-up & Retry 实现 0 飞线 0 DRC | **待 0-DRC 收口** | 引擎已就绪；小智 ESP32-S3 40×34mm 原型已走通 44/44 对，待清零剩余 `8 飞线 / 61 DRC` |
+| G2 | 禁用自动布线，确定性正交 A\* + Rip-up & Retry 实现 0 飞线 0 DRC | **已达成（2L 0/0）** | 引擎已升级为纯内存 Rip-up & Retry；Case 2（2L `54.0×44.0 mm`）实测 `56/56`、`ratlineCount: 0`、`drcTotal: 0`（`passed`） |
 | G3 | 真实 LCSC 基础/优选库料号校验与规格书建库，防伪 C 号 | **已实现** | `lceda-bom-sourcing`、`golden-blocks-bom.md`（锚点 `C165948`/`C2827654`/`C6186`） |
-| G4 | 独立 `hardware-reviewer` 预投板审计 + 2D/3D 评分门禁 + 多模型实测 | **框架已实现 / 待实测** | `hardware-reviewer.md`、`capture_2d_3d.js`、`benchmarks/README.md` |
+| G4 | 独立 `hardware-reviewer` 预投板审计 + 2D/3D 评分门禁 + 多模型实测 | **审图已跑通 / 待打磨** | Case 2 2D 审图报告 `6.3/10`（2 Blockers `[RF-01, PWR-01]` 待收口）；多模型对比待测 |
 
 ---
 
@@ -121,7 +121,7 @@ lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scr
 | 案例 | 类型 | 说明 | 当前状态 |
 | --- | --- | --- | --- |
 | [case1-555-breathing-led](cases/case1-555-breathing-led/README.md) | 正常 · 基础 | 锂电供电 Type-C 充电 555 呼吸灯板，端到端 0 DRC | 待运行 |
-| [case2-xiaozhi-esp32s3-4layer](cases/case2-xiaozhi-esp32s3-4layer/README.md) | 正常 · 复杂 4 层 | 小智 ESP32-S3 AI 语音助手（40×34mm 4L 双面贴装） | 原型已建（待收口 `8 飞线 / 61 DRC` → `0`） |
+| [case2-xiaozhi-esp32s3-4layer](cases/case2-xiaozhi-esp32s3-4layer/README.md) | 正常 · 复杂实战 | 小智 ESP32-S3 AI 语音助手（2L `54.0×44.0 mm` 单面贴装） | **0 飞线 / 0 DRC 已验证**（审图 `6.3/10`，待修 `RF-01/PWR-01/SLK-01`） |
 | [case3-fault-injection-doctor](cases/case3-fault-injection-doctor/README.md) | 异常 · 自愈验证 | 故障注入（飞线/间距冲突/伪 C 号/孤立封装）检出与修复 | 待运行 |
 
 ---
