@@ -30,6 +30,8 @@ const FINE_PITCH_BOXES = Array.isArray(cfg.finePitchBoxes) ? cfg.finePitchBoxes 
 const PAD_CLEARANCE = typeof cfg.padClearance === 'number' ? cfg.padClearance : 6.5;   // >= 0.152 mm (6 mil)
 const TRACK_CLEARANCE = typeof cfg.trackClearance === 'number' ? cfg.trackClearance : 5.0; // >= 0.102 mm (4 mil)
 const POUR_CLEARANCE = typeof cfg.pourClearance === 'number' ? cfg.pourClearance : 10;   // >= 0.254 mm (10 mil)
+const STITCH_PITCH_MIL = typeof cfg.stitchPitchMil === 'number' ? cfg.stitchPitchMil : 0;
+const THERMAL_VIA_CLUSTERS = Array.isArray(cfg.thermalViaClusters) ? cfg.thermalViaClusters : [];
 const POUR_DEFS = Array.isArray(cfg.pourPours) ? cfg.pourPours : [
   { net: 'GND', layer: 15, name: 'IN1_GND' },
   { net: '+3V3', layer: 16, name: 'IN2_3V3' },
@@ -155,7 +157,7 @@ const pads = rawPads.map((p, idx) => {
 // Compute staggered escape points for fine-pitch pads
 const boxCounters = new Map();
 for (const p of pads) {
-  if (!p.fbox || p.net === '__NONET__' || PLANE_NET_SET.has(p.net)) continue;
+  if (!p.fbox || p.net === '__NONET__' || (PLANE_NET_SET.has(p.net) && !p.fbox.includePlaneNets)) continue;
   const b = p.fbox;
   const idx = boxCounters.get(b) || 0;
   boxCounters.set(b, idx + 1);
@@ -328,14 +330,13 @@ for (const p of pads) {
 // 5. Fine-pitch staggered escape fanout stubs (4.0 mil) — PURE IN-MEMORY
 let escapeCount = 0;
 for (const p of pads) {
-  if ((p.ex !== p.x || p.ey !== p.y) && p.net !== '__NONET__' && !PLANE_NET_SET.has(p.net)) {
+  if ((p.ex !== p.x || p.ey !== p.y) && p.net !== '__NONET__' && (!PLANE_NET_SET.has(p.net) || (p.fbox && p.fbox.includePlaneNets))) {
     fixedLines.push({ net: p.net, layer: p.layer, x1: p.x, y1: p.y, x2: p.ex, y2: p.ey, w: FINE_ESCAPE_WIDTH });
     escapeCount++;
     const lIdx = p.layer === 2 ? 1 : 0;
     const nid = netToId[p.net];
     const ec = Math.ceil(FINE_ESCAPE_WIDTH / 2 + TRACK_CLEARANCE + baseTrackHalf) + 1;
     markSegFixed(lIdx, p.x, p.y, p.ex, p.ey, ec, nid);
-    markViaRect(staticViaBlock, Math.min(p.x, p.ex) - 20, Math.min(p.y, p.ey) - 20, Math.max(p.x, p.ex) + 20, Math.max(p.y, p.ey) + 20, 1);
   }
 }
 
@@ -799,7 +800,7 @@ function findPlaneViaTarget(tp, nid, maxRadiusCells) {
       const gx = tp.gx + dx, gy = tp.gy + dy;
       if (!viaFree(gx, gy, nid)) continue;
       const vx = gx * GRID, vy = gy * GRID;
-      if (segFree(lIdx, tp.x, tp.y, vx, vy, nid)) {
+      if (segFree(lIdx, tp.ex, tp.ey, vx, vy, nid)) {
         return { gx, gy, vx, vy, mode: 'direct' };
       }
     }
@@ -832,8 +833,8 @@ for (const targetNet of PLANE_NETS) {
     const target = findPlaneViaTarget(tp, nid, 44);
     if (!target) continue;
     if (target.mode === 'direct') {
-      fixedLines.push({ net: targetNet, layer: tp.layer, x1: tp.x, y1: tp.y, x2: target.vx, y2: target.vy, w: DEFAULT_SIGNAL_WIDTH });
-      markSegFixed(lIdx, tp.x, tp.y, target.vx, target.vy, tcFixed, nid);
+      fixedLines.push({ net: targetNet, layer: tp.layer, x1: tp.ex, y1: tp.ey, x2: target.vx, y2: target.vy, w: DEFAULT_SIGNAL_WIDTH });
+      markSegFixed(lIdx, tp.ex, tp.ey, target.vx, target.vy, tcFixed, nid);
       commitFixedVia(targetNet, nid, target.vx, target.vy);
     } else {
       const { segs, vias } = buildMiteredRuns(tp, { ex: target.vx, ey: target.vy }, target.path);
@@ -857,14 +858,14 @@ for (const targetNet of PLANE_NETS) {
       let best = null, bestD = 260;
       for (const nb of tPads) {
         if (!hasVia.has(nb.idx) || nb.layer !== tp.layer) continue;
-        const d = Math.hypot(nb.x - tp.x, nb.y - tp.y);
-        if (d < bestD && segFree(lIdx, tp.x, tp.y, nb.x, nb.y, nid)) {
+        const d = Math.hypot(nb.ex - tp.ex, nb.ey - tp.ey);
+        if (d < bestD && segFree(lIdx, tp.ex, tp.ey, nb.ex, nb.ey, nid)) {
           bestD = d; best = nb;
         }
       }
       if (best) {
-        fixedLines.push({ net: targetNet, layer: tp.layer, x1: tp.x, y1: tp.y, x2: best.x, y2: best.y, w: DEFAULT_SIGNAL_WIDTH });
-        markSegFixed(lIdx, tp.x, tp.y, best.x, best.y, tcFixed, nid);
+        fixedLines.push({ net: targetNet, layer: tp.layer, x1: tp.ex, y1: tp.ey, x2: best.ex, y2: best.ey, w: DEFAULT_SIGNAL_WIDTH });
+        markSegFixed(lIdx, tp.ex, tp.ey, best.ex, best.ey, tcFixed, nid);
         hasVia.add(tp.idx);
         bridges++;
         progressed = true;
@@ -908,6 +909,63 @@ const resC = runRipupLoop(normalPairsActive, MAX_RIPUP_ROUNDS);
 ripupCount += resC.ripups;
 const failedPairs = priorityFailed.concat(resC.failed);
 
+// 6D. Optional thermal via clusters (e.g., QFN EPAD perimeter dog-bone vias) & perimeter GND stitching fence
+let thermalViaCount = 0;
+let stitchViaCount = 0;
+const gndNid = netToId['GND'] || 999;
+
+for (const cl of THERMAL_VIA_CLUSTERS) {
+  const cNet = cl.net || 'GND';
+  const cNid = netToId[cNet] || gndNid;
+  const baseR = typeof cl.radiusMil === 'number' ? cl.radiusMil : 80;
+  const targetCnt = Number.isInteger(cl.count) ? cl.count : 4;
+  let placed = 0;
+  const radii = [baseR, baseR + 18, baseR + 36, baseR + 54];
+  for (const rMil of radii) {
+    if (placed >= targetCnt) break;
+    for (let i = 0; i < 16 && placed < targetCnt; i++) {
+      const ang = (2 * Math.PI * i) / 16;
+      const tx = cl.x + Math.cos(ang) * rMil;
+      const ty = cl.y + Math.sin(ang) * rMil;
+      const gx = Math.round(tx / GRID), gy = Math.round(ty / GRID);
+      if (viaFree(gx, gy, cNid)) {
+        if (commitFixedVia(cNet, cNid, gx * GRID, gy * GRID)) {
+          thermalViaCount++;
+          placed++;
+        }
+      }
+    }
+  }
+}
+
+if (STITCH_PITCH_MIL > 0 && PLANE_NET_SET.has('GND')) {
+  const inset = 50;
+  const pts = [];
+  for (let x = inset; x <= W - inset; x += STITCH_PITCH_MIL) {
+    pts.push([x, inset]);
+    pts.push([x, H - inset]);
+  }
+  for (let y = inset + STITCH_PITCH_MIL; y <= H - inset - STITCH_PITCH_MIL; y += STITCH_PITCH_MIL) {
+    pts.push([inset, y]);
+    pts.push([W - inset, y]);
+  }
+  for (const [sx, sy] of pts) {
+    if (ANTENNA_KEEPOUT) {
+      const [ax1, ay1, ax2, ay2] = ANTENNA_KEEPOUT;
+      if (sx >= ax1 - 30 && sx <= ax2 + 30 && sy >= ay1 - 30 && sy <= ay2 + 30) continue;
+    }
+    let inSlot = false;
+    for (const [x1, y1, x2, y2] of SLOT_KEEPOUTS) {
+      if (sx >= x1 - 30 && sx <= x2 + 30 && sy >= y1 - 30 && sy <= y2 + 30) { inSlot = true; break; }
+    }
+    if (inSlot) continue;
+    const gx = Math.round(sx / GRID), gy = Math.round(sy / GRID);
+    if (viaFree(gx, gy, gndNid)) {
+      if (commitFixedVia('GND', gndNid, gx * GRID, gy * GRID)) stitchViaCount++;
+    }
+  }
+}
+
 // 7. SINGLE clean canvas commit for all vias & lines
 for (const v of fixedVias) {
   await eda.pcb_PrimitiveVia.create(v.net, v.x, v.y, VIA_HOLE, VIA_DIA);
@@ -926,7 +984,29 @@ for (const rec of activePairs.values()) {
   }
 }
 
-// 8. Build safe pour polygon cutting out RF antenna keepout
+// 8. Enforce native NO_POURS/NO_WIRES/NO_FILLS keepout region on ANTENNA_KEEPOUT across all pour layers
+const oldRegs = await eda.pcb_PrimitiveRegion.getAll();
+const antRegIds = (oldRegs || []).filter(r => {
+  const rn = r.getState_RegionName ? r.getState_RegionName() : '';
+  const rt = r.getState_RuleType ? r.getState_RuleType() : [];
+  const hasKeepoutRules = Array.isArray(rt) && rt.includes(7) && rt.includes(5);
+  return rn === 'ANT_KEEPOUT' || (SHOULD_CLEAR && ANTENNA_KEEPOUT && hasKeepoutRules);
+}).map(r => r.getState_PrimitiveId());
+if (antRegIds.length) {
+  await eda.pcb_PrimitiveRegion.delete(antRegIds);
+}
+if (ANTENNA_KEEPOUT) {
+  const [ax1, ay1, ax2, ay2] = ANTENNA_KEEPOUT;
+  const antPoly = eda.pcb_MathPolygon.createPolygon([ax1, ay1, 'L', ax2, ay1, ax2, ay2, ax1, ay2, ax1, ay1]);
+  const regLayers = [...new Set(POUR_DEFS.map(p => p.layer))];
+  for (const rl of regLayers) {
+    try {
+      await eda.pcb_PrimitiveRegion.create(rl, antPoly, [7, 5, 6, 8], 'ANT_KEEPOUT', 0, false);
+    } catch (e) {}
+  }
+}
+
+// Build safe pour polygon cutting out RF antenna keepout as well
 const pourMargin = 16;
 function buildSafePourPolygon() {
   const pts = [pourMargin, pourMargin, 'L', W - pourMargin, pourMargin, W - pourMargin, H - pourMargin];
@@ -944,6 +1024,9 @@ for (const pdef of POUR_DEFS) {
   if (pour && typeof pour.rebuildCopperRegion === 'function') {
     await pour.rebuildCopperRegion();
   }
+}
+if (typeof eda.pcb_PrimitivePour.rebuildAllCopperRegions === 'function') {
+  try { await eda.pcb_PrimitivePour.rebuildAllCopperRegions(); } catch (e) {}
 }
 
 await eda.pcb_Document.zoomToBoardOutline();
@@ -970,6 +1053,8 @@ return {
   failedPairs: failedPairs.map(f => ({ net: f.net, a: [Math.round(f.pA.x), Math.round(f.pA.y), f.pA.layer], b: [Math.round(f.pB.x), Math.round(f.pB.y), f.pB.layer] })),
   ripupCount,
   escapeCount,
+  thermalViaCount,
+  stitchViaCount,
   planeViaCounts,
   planeBridgeCounts,
   planeViaFailed,
