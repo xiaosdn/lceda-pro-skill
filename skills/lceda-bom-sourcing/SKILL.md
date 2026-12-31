@@ -1,6 +1,6 @@
 ---
 name: lceda-bom-sourcing
-description: LCSC/JLCPCB component sourcing (Basic/Preferred parts with verified C-numbers) and PDF datasheet-driven Symbol/Footprint/Device library authoring for JLCEDA Pro (`lceda-pro`). Use when selecting parts, checking BOM manufacturability, replacing unverified parts, or creating new component libraries from a datasheet.
+description: LCSC/JLCPCB component sourcing (Basic/Preferred parts with verified C-numbers) and PDF datasheet-driven Symbol/Footprint/Device library authoring for JLCEDA Pro (`lceda-pro`). Use when selecting parts, checking BOM manufacturability, replacing unverified parts, or creating new component libraries from a datasheet. 中文触发词：嘉立创EDA、立创基础库、器件选型、BOM、料号、数据手册、封装、建库。
 ---
 
 # JLCEDA Pro BOM Sourcing & Datasheet Library Authoring

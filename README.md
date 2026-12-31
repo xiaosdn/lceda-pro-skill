@@ -13,7 +13,7 @@
 - **零第三方桥接**：直连官方 `lceda-pro --mcp stdio` 与 CLI（`doc api` / `doc format` 动态探测接口）。
 - **硬编码 `JLC04161H` 4 层免费打样规则**：≤ `100×100 mm`、`0.09 mm` 线宽间距、`0.20×0.45 mm` 过孔、免费过孔塞油与狗骨扇出，禁用 4L 收费盘中孔。
 - **禁用自动布线**：内置参数化正交 A\* 布线引擎（交错 `4.0 mil` 细间距扇出、`__NONET__` 空脚避障、`viaBlock` 保护、Rip-up & Retry 拆线重试、天线与 USB 槽孔双挖空铺铜）。
-- **双审闭环**：`lceda-eprj3-doctor` 体检 + `drc_diagnose_and_fix.js` 坐标定位 + `hardware-reviewer` 独立总工审图 + 2D/3D 光追美学评分门禁（目标 ≥ `8.5/10`）。
+- **双审闭环**：`lceda-eprj3-doctor` 体检 + DRC/ratline 诊断 + `hardware-reviewer` 独立审图；预投板门禁为零 Blocker、零 DRC、零飞线、评分 ≥ `7.5/10`，优秀目标 ≥ `8.5/10`。
 - **防伪料号**：优先检索 LCSC 基础库/优选库真实 `Cxxxxxx` 编号，禁止虚构或将伪 C 号静默放行。
 
 ```text

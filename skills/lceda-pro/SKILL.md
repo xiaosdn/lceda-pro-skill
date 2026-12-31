@@ -1,6 +1,6 @@
 ---
 name: lceda-pro
-description: Master workflow to drive the local JLCEDA Pro / EasyEDA Pro desktop client (`lceda-pro`) via its native MCP server or CLI bridge for schematic/PCB automation, session management, runtime API discovery, visual inspection loops, and end-to-end hardware delivery. Use whenever working with JLCEDA Pro, EasyEDA Pro, `.eprj3`/`.epro2`/`.esch2`/`.epcb2` files, or `lceda-pro`.
+description: Master workflow to drive the local JLCEDA Pro / EasyEDA Pro desktop client (`lceda-pro`) via its native MCP server or CLI bridge for schematic/PCB automation, session management, runtime API discovery, visual inspection loops, and end-to-end hardware delivery. Use whenever working with JLCEDA Pro, EasyEDA Pro, `.eprj3`/`.epro2`/`.esch2`/`.epcb2` files, or `lceda-pro`. 中文触发词：嘉立创EDA、画板、原理图、PCB、铺铜、DRC、网表、打样。
 ---
 
 # JLCEDA Pro (`lceda-pro`) Master Workflow
@@ -32,7 +32,7 @@ Load companion skills in this plugin when a task enters their domain:
    - For an already-open project, re-use its session and verify the active document/board before editing. A session with `path: null` can still have a live project open; do not infer that it is empty.
 5. **Visual & Rule Verification Loop (No Blind Claims)**
    - Never claim a schematic or PCB is "clean", "aligned", or "ready" without verification.
-   - Run ERC (schematic) and DRC (PCB via `lceda-pcb-design/scripts/drc_diagnose_and_fix.js`) until zero unresolved errors remain, and capture **both 2D and 3D raytracer renders** (`lceda-pcb-design/scripts/capture_2d_3d.js` using `PCB_RayTracerEngine`) to inspect via `read_file` against the **5-Dimension Aesthetic Score Gate (`>= 8.5/10`)**.
+   - Run ERC and DRC/ratline diagnosis (PCB via `lceda-pcb-design/scripts/drc_diagnose_and_fix.js`; its legacy filename does not mean it fixes violations). The pre-fab gate is zero confirmed Blockers, zero DRC errors, zero ratlines, and an aesthetic score of at least 7.5/10. An 8.5/10 score is the excellence target. Capture and inspect only render outputs actually returned by `capture_2d_3d.js`; state missing 3D evidence plainly.
    - For non-trivial boards, invoke `hardware-reviewer` to perform an independent pre-fab & compactness/aesthetics audit and clear all Blocker findings.
    - Evidence must come from the final saved board state. Re-run DRC and recapture images after any repair; never carry forward an old screenshot, DRC JSON, or aesthetic score. `syncImportRequested` and `syncImportSucceeded` describe only schematic import, not netlist parity; use `verify_netlist_parity.js` for pin-level comparison.
 6. **Clean Handoff**

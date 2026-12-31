@@ -39,6 +39,7 @@ const POUR_DEFS = Array.isArray(cfg.pourPours) ? cfg.pourPours : [
   { net: 'GND', layer: 1, name: 'TOP_GND' }
 ];
 const SHOULD_CLEAR = cfg.clearExisting !== false;
+const operationWarnings = [];
 
 // 1. Optional clean slate
 if (SHOULD_CLEAR) {
@@ -1002,7 +1003,9 @@ if (ANTENNA_KEEPOUT) {
   for (const rl of regLayers) {
     try {
       await eda.pcb_PrimitiveRegion.create(rl, antPoly, [7, 5, 6, 8], 'ANT_KEEPOUT', 0, false);
-    } catch (e) {}
+    } catch (e) {
+      operationWarnings.push({ stage: 'createAntennaKeepout', layer: rl, error: String(e && e.message ? e.message : e) });
+    }
   }
 }
 
@@ -1026,7 +1029,11 @@ for (const pdef of POUR_DEFS) {
   }
 }
 if (typeof eda.pcb_PrimitivePour.rebuildAllCopperRegions === 'function') {
-  try { await eda.pcb_PrimitivePour.rebuildAllCopperRegions(); } catch (e) {}
+  try {
+    await eda.pcb_PrimitivePour.rebuildAllCopperRegions();
+  } catch (e) {
+    operationWarnings.push({ stage: 'rebuildAllCopperRegions', error: String(e && e.message ? e.message : e) });
+  }
 }
 
 await eda.pcb_Document.zoomToBoardOutline();
@@ -1062,5 +1069,7 @@ return {
   viaCount: (vias || []).length,
   ratlineCount: rCount,
   drcTotal: vList.length,
-  drcByType
+  drcByType,
+  operationWarnings,
+  routeClean: failedPairs.length === 0 && rCount === 0 && vList.length === 0 && operationWarnings.length === 0
 };

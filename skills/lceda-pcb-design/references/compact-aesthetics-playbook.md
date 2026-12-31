@@ -1,8 +1,25 @@
 # Compact High-Density & Industrial PCB Aesthetics Playbook (`lceda-pro` v0.4.0)
 
-Reference guide for producing pocket-sized, symmetrical, manufacturing-ready PCBs in JLCEDA Pro (`lceda-pro`) grounded in Phil's Lab / Robert Feranec layout standards, JLCPCB `JLC04161H` 4-layer capabilities, and verified JLCEDA Pro v4.1.148+ API behavior.
+Canonical reference for board-architecture decisions, dimensional DFM values, compact layout, aesthetics, and verified JLCEDA Pro v4.1.148+ API behavior. Other skills and repo rules should link here instead of restating numeric layout targets.
 
 Load this playbook whenever designing compact (`<= 50×50 mm`), dual-sided, Wi-Fi/BLE + audio, or dense QFN/USB-C boards.
+
+## 0. Board Architecture Exit Conditions
+
+- Choose **2-layer, single-sided** for low-pin-count/simple boards, hand-solder prototypes, low assembly cost, or when through-hole access and reworkability matter more than routing density.
+- Choose **4-layer `JLC04161H`** when dense routing, high-speed/reference-plane needs, or RF/EMI constraints justify the added layer and fabrication cost. Four layers do not by themselves justify dual-sided SMT.
+- Ask only when the tradeoff cannot be inferred from the stated electrical, mechanical, assembly, or cost constraints. Otherwise document the chosen stackup and why it fits.
+- Use `0603` for hand-solder/rework-friendly builds; use `0402` when automated SMT and density justify it. Confirm component power, voltage, and thermal margins before compacting packages.
+- Numerical stackup, via, clearance, routing, grid, and silkscreen values in this document are the canonical defaults. Apply only the relevant rows and preserve stricter design-specific limits.
+
+### Canonical Electrical and Fabrication Defaults
+
+| Profile | Stackup / copper | Routing defaults | Via defaults | Use and limits |
+| --- | --- | --- | --- | --- |
+| **2L standard** | 1.6 mm FR-4, 1 oz outer copper | Signal nominal 8 mil; 6 mil spacing target, 4 mil absolute escape floor | 12/24 mil drill/diameter | Simple or hand-solder boards. Size power traces from current, temperature rise, and copper geometry; do not apply signal defaults to high-current nets. |
+| **4L `JLC04161H`** | 1.6 mm, 1 oz outer / 0.5 oz inner; Top–GND–PWR–Bottom | 5–6 mil nominal signal; 4 mil fine-pitch escape; 0.09 mm minimum line and **Track-to-Track** clearance | 8/18 mil drill/diameter, dog-bone fanout, no via-in-pad on this free-fab profile | Use when routing density or reference planes justify the added layers. Check the current fabrication profile before release. |
+
+These are baseline profile values, not substitutes for load calculations or high-speed design. Derive power widths from current and thermal limits. Derive differential impedance from the selected stackup calculator. Keep pad-to-pad, track-to-hole, drill-to-copper, slot, and copper-to-edge clearances at their labeled rule-table defaults unless the fabrication rule explicitly permits a change. The `apply_4layer_jlc_rules.js` script changes only the Track-to-Track cell to the 0.09 mm floor.
 
 ---
 
@@ -64,7 +81,7 @@ Beauty in PCB design is engineering discipline made visible. Verify every item b
    - **No pad/via/slot overlap**, **no text trapped under component bodies**, **no colliding characters**.
    - Uniform font: `25–35 mil` (`0.65–0.90 mm`) height, `4–5 mil` (`0.10–0.15 mm`) stroke; max **two readable orientations** (left-to-right horizontal, bottom-to-top vertical).
    - On ultra-compact boards, hide cramped `0402`/`0603` refdes rather than piling text up—keep Pin-1 dots and polarity marks (`+`, cathode bars) crisp and visible.
-   - **Always add functional pin labels** beside headers/buttons (`GND 3V3 SCK MOSI RES DC CS BLK`, `RST`, `BOOT`, `WAKE`, `SPK+`, `SPK-`) plus board title, dimensions/layer badge, and revision (`XiaoZhi-S3 / 40x34 4L / Rev 1.0`).
+   - **Always add functional pin labels** beside headers/buttons (`GND 3V3 SCK MOSI RES DC CS BLK`, `RST`, `BOOT`, `WAKE`, `SPK+`, `SPK-`) plus board title, actual dimensions/layer badge, and revision (for example `Board / W×H 2L or 4L / Rev 1.0`).
    - **Physical finish**: rounded board corners (`R1.5–R2.0 mm`); recommend matte black solder mask + ENIG immersion gold for sleek commercial aesthetics.
 
 ---
@@ -106,7 +123,7 @@ Beauty in PCB design is engineering discipline made visible. Verify every item b
 - **Updating DRC rule limits safely**: Read `const { config } = await eda.pcb_Drc.getCurrentRuleConfiguration()`, mutate in place, and commit via `await eda.pcb_Drc.overwriteCurrentRuleConfiguration(config)` (pass `config`, NOT the outer `{ config, name }` wrapper):
   - Track min width: `config.Physics.Track.copperThickness1oz.form.data[layerKey].minValue = 0.09`
   - Via min sizes: `config.Physics['Via Size'].viaSize.form.viaInnerdiameterMin = 0.20`, `viaOuterdiameterMin = 0.45`
-  - Safe spacing 1 oz: walk numeric fields in `config.Spacing['Safe Spacing'].copperThickness1oz.form` and lower `0.09 < v <= 0.21` to `0.09`
+  - Safe spacing: in v4.1.148+, `config.Spacing['Safe Spacing'].copperThickness1oz` is a labeled `row`/`column` matrix under `tables`. Change only the `Track`-to-`Track` cell to `0.09 mm`; preserve pad, hole, drill, slot, and edge clearances. For 2 oz copper, explicitly select `copperThickness2oz` and keep its profile separate.
 - **Copper pour rebuild**: Always call `await pour.rebuildCopperRegion()` immediately after `eda.pcb_PrimitivePour.create(...)` so copper regions materialize and DRC/ratlines reflect actual connectivity.
 - **Board outline layer**: Always draw board outlines on layer `11` (`BOARD_OUTLINE`) using `eda.pcb_PrimitivePolyline.create('', 11, polygon, 10, false)` — never `pcb_PrimitiveLine`.
 - **No `getState_Size()` on pads — use `getState_Pad()` + `getState_Hole()`**: `PCB_PrimitivePad` exposes `getState_Pad()` returning `["RECT", w, h, r]`, `["OVAL", w, h]`, `["ELLIPSE", w, h]`, or `["POLYGON", [x1, y1, "L", x2, y2, ...]]`. Rotate `RECT`/`OVAL`/`ELLIPSE` extents by `getState_Rotation()`.

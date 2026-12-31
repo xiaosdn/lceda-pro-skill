@@ -3,10 +3,10 @@
   "displayName": "嘉立创 EDA 专业版 (JLCEDA Pro)",
   "version": "1.0.0",
   "logo": "assets/logo.jpg",
-  "description": "基于官方原生 MCP (stdio) 的嘉立创 EDA 专业版全栈 AI 硬件设计插件（v1.0.0）：内置 5 个可复用 JS 引擎脚本（4L 规则/Rip-up&Retry 正交 A* 布线/DRC 诊断/丝印自动归位/2D+3D 光追导出）、黄金电路积木与紧凑基础库 BOM 模板、紧凑美学手册与独立硬件总工审图 Agent。",
+  "description": "基于官方原生 MCP (stdio) 的嘉立创 EDA 专业版全栈 AI 硬件设计插件（v1.0.0）：内置 6 个可复用 JS 脚本（4L 规则、Rip-up & Retry 正交 A*、DRC 诊断、网表 parity、丝印整理、2D/3D 捕获）、黄金电路积木、基础库 BOM 模板与独立硬件审图 Agent。",
   "suggestedPrompts": [
-    "使用内置 scripts/ 引擎按 4 层双面贴装紧凑美学与零自动布线标准，设计 <= 40×35mm 的 ESP32-S3 小智板并出 2D/3D 评分",
-    "检查嘉立创 EDA 连接状态并对当前工程运行 drc_diagnose_and_fix.js、eprj3 深度体检与硬件/美学双审图",
+    "使用内置 scripts/ 引擎按实际密度、手焊/贴装方式与成本选择 2L 或 4L，为 ESP32-S3 工程完成确定性布线和 DRC 检查",
+    "检查嘉立创 EDA 连接状态并运行 DRC/ratline 诊断、原理图/PCB 网表校验、eprj3 深度体检与硬件审图",
     "按 golden-blocks-bom.md 的 0402/SOT-23-5 模板批量检索立创基础库真实器件，或从 PDF 数据手册建库"
   ]
 }

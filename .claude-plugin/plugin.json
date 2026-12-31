@@ -1,0 +1,5 @@
+{
+  "name": "lceda-pro-skill",
+  "version": "1.0.0",
+  "description": "嘉立创EDA 专业版 AI Agent Skill：原理图/PCB 设计、确定性布线、DRC 与网表校验、器件选型和硬件复审。"
+}

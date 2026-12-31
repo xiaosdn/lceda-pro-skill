@@ -1,6 +1,6 @@
 ---
 name: lceda-eprj3-doctor
-description: Deep structural and electrical health audit for JLCEDA Pro `.eprj3` projects (`format validate`, net naming collisions, orphan footprints, missing LCSC C-numbers, single-node nets, and schematic-to-PCB consistency). Use when debugging broken `.eprj3` files, auditing an existing project, or running a pre-fab health check.
+description: Deep structural and electrical health audit for JLCEDA Pro `.eprj3` projects (`format validate`, net naming collisions, orphan footprints, missing LCSC C-numbers, single-node nets, and schematic-to-PCB consistency). Use when debugging broken `.eprj3` files, auditing an existing project, or running a pre-fab health check. 中文触发词：嘉立创EDA、工程体检、格式校验、网名冲突、孤立封装、网表一致性、制造检查。
 ---
 
 # JLCEDA Pro `.eprj3` Project Doctor
