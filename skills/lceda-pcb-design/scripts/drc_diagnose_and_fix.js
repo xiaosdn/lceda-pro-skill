@@ -3,11 +3,12 @@
 //   lceda-pro invoke --session <id> --code-file "<path>/drc_diagnose_and_fix.js" --args '{"syncNetlist":false,"rebuildPours":true}'
 
 const cfg = (typeof __CLI__ !== 'undefined' && __CLI__ && __CLI__.args) || {};
-let synced = false;
+const syncImportRequested = cfg.syncNetlist === true;
+let syncImportSucceeded = false;
 let rebuiltPours = 0;
 
-if (cfg.syncNetlist === true) {
-  synced = !!(await eda.pcb_Document.importChanges());
+if (syncImportRequested) {
+  syncImportSucceeded = !!(await eda.pcb_Document.importChanges());
 }
 
 if (cfg.rebuildPours === true) {
@@ -20,11 +21,11 @@ if (cfg.rebuildPours === true) {
   }
 }
 
-if (synced || rebuiltPours > 0) {
+if (syncImportSucceeded || rebuiltPours > 0) {
   await eda.pcb_Document.save();
 }
 
-const drc = await eda.pcb_Drc.checkDetailed(true, false);
+const drc = await eda.pcb_Drc.checkDetailed({ includeGroups: true });
 const vList = (drc && drc.violations) ? drc.violations : [];
 const groups = {};
 for (const v of vList) {
@@ -50,7 +51,10 @@ const ratItems = (ratlines && ratlines.items) ? ratlines.items : (Array.isArray(
 const ratCount = (ratlines && ratlines.total != null) ? ratlines.total : ratItems.length;
 
 return {
-  synced,
+  syncImportRequested,
+  syncImportSucceeded,
+  // Deprecated compatibility alias. This is the importChanges() result, not netlist parity.
+  synced: syncImportSucceeded,
   rebuiltPours,
   drcTotal: vList.length,
   drcState: drc ? drc.state : null,

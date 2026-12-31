@@ -31,7 +31,8 @@ Reuse these parameterized async JLCEDA Pro scripts via `lceda-pro invoke --sessi
 | --- | --- | --- |
 | [apply_4layer_jlc_rules.js](./scripts/apply_4layer_jlc_rules.js) | Activates 4-layer stackup (`1, 15, 16, 2`) and applies JLCPCB 1 oz free-fab DRC rules (`0.09 mm` track/gap, `0.20/0.45 mm` via) | `layers`, `minTrackMm`, `minViaHoleMm`, `minViaDiaMm`, `minSpacingMm` |
 | [route_ortho_astar.js](./scripts/route_ortho_astar.js) | Deterministic 2L/4L orthogonal A* router with staggered `4.0 mil` fine-pitch escapes, locked `__NONET__` pads, `viaBlock` map, **Rip-up & Retry**, plane via drops, and antenna/slot cutout pours (**NO auto-router, NO relaxed pad-grazing**) | `boardWidth`, `boardHeight`, `grid`, `viaHole`, `viaDia`, `planeNets`, `netOrder`, `netWidths`, `antennaKeepout`, `slotKeepouts`, `finePitchBoxes`, `maxRipupRounds`, `pourPours` |
-| [drc_diagnose_and_fix.js](./scripts/drc_diagnose_and_fix.js) | Optional netlist sync & pour rebuild, groups DRC violations by type with exact `(x, y)` coordinates + object IDs, and dumps full ratlines for targeted closure | `syncNetlist`, `rebuildPours` |
+| [drc_diagnose_and_fix.js](./scripts/drc_diagnose_and_fix.js) | Optional netlist import & pour rebuild, groups DRC violations by type with exact `(x, y)` coordinates + object IDs, and dumps full ratlines; outputs separate import-request/result flags | `syncNetlist`, `rebuildPours` |
+| [verify_netlist_parity.js](./scripts/verify_netlist_parity.js) | Activates the matching schematic and PCB, exports both JLCEDA netlists, and compares selected components' supplier parts and pin nets (then restores the PCB tab) | `boardName`, `componentRefs`, `expectedNets` |
 | [silkscreen_tidy.js](./scripts/silkscreen_tidy.js) | Automates Three-No silkscreen cleanup via `PCB_PrimitiveAttribute.modify` (hides cramped `R/C` refdes, normalizes rotation to `0°/90°`, clamps/nudges out of keepout boxes) and places functional labels | `boardWidth`, `boardHeight`, `margin`, `fontSize`, `lineWidth`, `hidePassiveRefdes`, `keepoutBoxes`, `labels` |
 | [capture_2d_3d.js](./scripts/capture_2d_3d.js) | Captures 2D canvas render PNG + optional 3D `PCB_RayTracerEngine.exportImage` PNG (disposes raytracer cleanly in `finally`) | `include3D`, `width`, `height`, `timeoutMs` |
 
@@ -88,6 +89,17 @@ Reuse these parameterized async JLCEDA Pro scripts via `lceda-pro invoke --sessi
      4. **Via Geometry** (orderly thermal matrices, aligned bus transitions, uniform edge stitching)
      5. **Silkscreen Polish** (Three-No rule, readable functional labels, board title/Rev)
    - Fix any weak dimension before invoking `hardware-reviewer` for independent pre-fab & aesthetic sign-off prior to manufacturing export.
+
+## Live Board Repair & Evidence Refresh
+
+When repairing an existing board, verify each reported defect against the **active saved project**, not only the last screenshot or audit:
+
+1. Reuse the open session and confirm the active project/PCB tab. Read live component, pad, attribute, region, and pour state before editing. The session can be live even when `session list` reports `path: null`.
+2. **RF antenna keepout:** inspect region geometry on every copper layer. Confirm it covers the complete antenna/meander and feed zone and carries no-fill, no-wire, and no-pour constraints (plus no-inner-layer constraints when applicable). Rebuild pours on affected layers, then inspect a fresh 2D image. A polygon merely drawn on a mechanical layer is not proof of copper clearance.
+3. **Series protection:** verify the fuse's real LCSC part and current ratings; confirm it exists in both schematic and PCB, and inspect the PCB pad nets to prove the intended input-to-load series path (for example `VBUS_RAW -> F1 -> +5V`). If the schematic netlist cannot be read or parity cannot be checked, report that limitation instead of treating board pads alone as schematic verification.
+4. **Connector silkscreen:** obtain pad numbers and coordinates from the live component API. Place one short centered label per pad, check text width against pitch, move the reference designator away from labels/pads, and visually inspect a fresh export. A long label string centered over the connector can still be offset by a full pin pitch.
+5. Run [verify_netlist_parity.js](./scripts/verify_netlist_parity.js) for affected parts (for a fuse, pass expected input and output pin nets), then save edits, rebuild pours, and run a fresh detailed DRC plus ratline query. Interpret the returned DRC counts and state; do not trust a stale editor DRC panel. `syncImportSucceeded` describes only a schematic-change import, not electrical parity.
+6. Replace the case's 2D/3D evidence and DRC JSON from that same saved state. Re-run the hardware review after visual or electrical changes; invalidate any earlier score. Update README and acceptance status in the same pass, leaving unresolved checks explicit.
 
 ## Phase 3: Manufacturing Release Package
 

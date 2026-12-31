@@ -37,6 +37,7 @@ lceda-pro-skill/
 │           ├── apply_4layer_jlc_rules.js                   # 4 层叠层与嘉立创免费工艺规则
 │           ├── route_ortho_astar.js                        # Rip-up & Retry 正交 A* 布线引擎
 │           ├── drc_diagnose_and_fix.js                     # DRC 分组坐标诊断与飞线导出
+│           ├── verify_netlist_parity.js                    # 原理图/PCB 指定器件引脚网表对照
 │           ├── silkscreen_tidy.js                          # 丝印自动归位与功能脚标
 │           └── capture_2d_3d.js                            # 2D 画布 + 3D 光追渲染导出
 ├── cases/                                                  # 3 个可运行测试案例规范与验收记录
@@ -87,13 +88,16 @@ lceda-pro format validate "<path-to-project>/*.epcb2" | Out-String
 lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scripts/apply_4layer_jlc_rules.js" --args "{}" | Out-String
 
 # 3. 执行 Rip-up & Retry 确定性正交 A* 布线（禁用自动布线）
-lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scripts/route_ortho_astar.js" --args '{"boardWidth":40,"boardHeight":34}' | Out-String
+lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scripts/route_ortho_astar.js" --args '{"boardWidth":1575,"boardHeight":1340}' | Out-String
 
 # 4. DRC 分组坐标诊断与飞线导出
 lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scripts/drc_diagnose_and_fix.js" --args '{"rebuildPours":true}' | Out-String
 
-# 5. 丝印整理与 2D/3D 审图导出
-lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scripts/silkscreen_tidy.js" --args '{"boardWidth":40,"boardHeight":34}' | Out-String
+# 5. 对照指定器件的原理图/PCB 引脚网络
+lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scripts/verify_netlist_parity.js" --args '{"boardName":"Board1","componentRefs":["F1"],"expectedNets":{"F1":{"1":"VBUS_RAW","2":"+5V"}}}' | Out-String
+
+# 6. 丝印整理与 2D/3D 审图导出
+lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scripts/silkscreen_tidy.js" --args '{"boardWidth":1575,"boardHeight":1340}' | Out-String
 lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scripts/capture_2d_3d.js" --args '{"include3D":true}' | Out-String
 ```
 
@@ -108,9 +112,9 @@ lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scr
 | 编号 | 立项核心目标 | 当前状态 | 关键证据 / 缺口 |
 | --- | --- | --- | --- |
 | G1 | 硬编码 `JLC04161H` 4 层免费打样规则实现双面紧凑布局 | **已实现** | `apply_4layer_jlc_rules.js`、`compact-aesthetics-playbook.md` |
-| G2 | 禁用自动布线，确定性正交 A\* + Rip-up & Retry 实现 0 飞线 0 DRC | **已达成（2L 0/0）** | 引擎已升级为纯内存 Rip-up & Retry；Case 2（2L `54.0×44.0 mm`）实测 `56/56`、`ratlineCount: 0`、`drcTotal: 0`（`passed`） |
+| G2 | 禁用自动布线，确定性正交 A\* + Rip-up & Retry 实现 0 飞线 0 DRC | **已达成（2L 0/0）** | 引擎已升级为纯内存 Rip-up & Retry；Case 2（2L `52.0×42.0 mm / 2047×1654 mil`）实测 `57/57`、28 颗、5.0 mil 信号线、`ratlineCount: 0`、`drcTotal: 0`（`passed`） |
 | G3 | 真实 LCSC 基础/优选库料号校验与规格书建库，防伪 C 号 | **已实现** | `lceda-bom-sourcing`、`golden-blocks-bom.md`（锚点 `C165948`/`C2827654`/`C6186`） |
-| G4 | 独立 `hardware-reviewer` 预投板审计 + 2D/3D 评分门禁 + 多模型实测 | **审图已跑通 / 待打磨** | Case 2 2D 审图报告 `6.3/10`（2 Blockers `[RF-01, PWR-01]` 待收口）；多模型对比待测 |
+| G4 | 独立 `hardware-reviewer` 预投板审计 + 2D/3D 评分门禁 + 多模型实测 | **Case 2 复审完成 / 其余验收待做** | Case 2 的 RF 净空、VBUS 保险丝、J1 标签和三处丝印已处理；交互式 3D 预览已检查，实时 `0 DRC / 0 ratlines`。STEP 与多模型实测待完成 |
 
 ---
 
@@ -121,7 +125,7 @@ lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scr
 | 案例 | 类型 | 说明 | 当前状态 |
 | --- | --- | --- | --- |
 | [case1-555-breathing-led](cases/case1-555-breathing-led/README.md) | 正常 · 基础 | 锂电供电 Type-C 充电 555 呼吸灯板，端到端 0 DRC | 待运行 |
-| [case2-xiaozhi-esp32s3-4layer](cases/case2-xiaozhi-esp32s3-4layer/README.md) | 正常 · 复杂实战 | 小智 ESP32-S3 AI 语音助手（2L `54.0×44.0 mm` 单面贴装） | **0 飞线 / 0 DRC 已验证**（审图 `6.3/10`，待修 `RF-01/PWR-01/SLK-01`） |
+| [case2-xiaozhi-esp32s3-4layer](cases/case2-xiaozhi-esp32s3-4layer/README.md) | 正常 · 复杂实战 | 小智 ESP32-S3 AI 语音助手（2L `52.0×42.0 mm / 2047×1654 mil` 单面贴装） | **28 颗、57/57、0 飞线 / 0 DRC 已复检；交互式 3D 已检查**（STEP 与制造包验收仍待做） |
 | [case3-fault-injection-doctor](cases/case3-fault-injection-doctor/README.md) | 异常 · 自愈验证 | 故障注入（飞线/间距冲突/伪 C 号/孤立封装）检出与修复 | 待运行 |
 
 ---

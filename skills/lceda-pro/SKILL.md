@@ -29,10 +29,12 @@ Load companion skills in this plugin when a task enters their domain:
 4. **Execute & Check Real Results (`invoke` / `.eprj3` sync)**
    - Check top-level `ok` on every response. Remember: for `invoke`, `ok: true` only proves the JS snippet executed without throwing — always inspect the returned inner value.
    - For `.eprj3` folder projects, disk edits sync two-way with the editor; run `format validate` after any direct `.esch2`/`.epcb2`/`.epan2` edit before reloading/saving.
+   - For an already-open project, re-use its session and verify the active document/board before editing. A session with `path: null` can still have a live project open; do not infer that it is empty.
 5. **Visual & Rule Verification Loop (No Blind Claims)**
    - Never claim a schematic or PCB is "clean", "aligned", or "ready" without verification.
    - Run ERC (schematic) and DRC (PCB via `lceda-pcb-design/scripts/drc_diagnose_and_fix.js`) until zero unresolved errors remain, and capture **both 2D and 3D raytracer renders** (`lceda-pcb-design/scripts/capture_2d_3d.js` using `PCB_RayTracerEngine`) to inspect via `read_file` against the **5-Dimension Aesthetic Score Gate (`>= 8.5/10`)**.
    - For non-trivial boards, invoke `hardware-reviewer` to perform an independent pre-fab & compactness/aesthetics audit and clear all Blocker findings.
+   - Evidence must come from the final saved board state. Re-run DRC and recapture images after any repair; never carry forward an old screenshot, DRC JSON, or aesthetic score. `syncImportRequested` and `syncImportSucceeded` describe only schematic import, not netlist parity; use `verify_netlist_parity.js` for pin-level comparison.
 6. **Clean Handoff**
    - Close sessions created by the agent (`session close --session <id>`); never kill user-opened windows unless requested.
    - Report client version, verified artifact paths, ERC/DRC counts, and any remaining warnings concisely.
