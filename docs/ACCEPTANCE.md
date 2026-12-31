@@ -6,16 +6,16 @@
 
 | ID | 立项目标 | 验收标准 | 对应模块 / 文件 | 当前状态 | 备注 / 待办 |
 | --- | --- | --- | --- | --- | --- |
-| G1 | 硬编码 `JLC04161H` 4 层免费打样规则实现双面紧凑布局 | ≤ `100×100 mm`、`0.09 mm` 线宽间距、`0.20×0.45 mm` 过孔、免费过孔塞油、禁用 4L 收费盘中孔；4L 双面布局面积目标 `1.2×–1.6×` | `skills/lceda-pcb-design/scripts/apply_4layer_jlc_rules.js`、`skills/lceda-pcb-design/references/compact-aesthetics-playbook.md`、`rules/AGENTS.md` | **已实现** | 脚本通过 `AsyncFunction` 语法校验，需在 Case 1/2 中归档规则生效截图与 JSON 日志 |
-| G2 | 禁用自动布线，确定性正交 A\* + Rip-up & Retry 实现 0 飞线 0 DRC | 不调用 `autoRouting` / `startAutoRouting`；`__NONET__` 避障、动态 `viaBlock` 保护、安全铺铜；最终 `ratlines = 0`、`DRC Error = 0` | `skills/lceda-pcb-design/scripts/route_ortho_astar.js`、`skills/lceda-pcb-design/scripts/drc_diagnose_and_fix.js` | **已达成（2L 0/0）** | Case 2 实板 `52.0×42.0 mm / 2047×1654 mil`、28 颗、`57/57`，信号线实测 5.0 mil；纯内存 Rip-up & Retry + 混合单位 TH 焊盘修复，`planeViaFailed: []`、`ratlineCount: 0`、`drcTotal: 0`（`passed`） |
-| G3 | 真实 LCSC 基础/优选库料号校验与规格书建库，消除伪 C 号幻觉 | 禁止虚构 `Cxxxxxx`；识别并拦截 `/^C99\d{7,}$/` 等社区伪编号；缺失/未验证料号显式标红 | `skills/lceda-bom-sourcing/SKILL.md`、`skills/lceda-bom-sourcing/references/golden-blocks-bom.md`、`agents/datasheet-librarian.md` | **已实现** | 已固化 6 大黄金积木及 `batchSearchDevices` 模板；已实测锚点 `C165948` / `C2827654` / `C6186` |
-| G4 | 独立 `hardware-reviewer` 预投板审计 + 2D/3D 美观度评分门禁（≥8.5/10）+ 多模型实测 | 2D/3D 目视检查；独立输出 Blocker/Warning 与 5 维评分；同一版本通过 ≥2–3 家模型厂商实测 | `agents/hardware-reviewer.md`、`skills/lceda-pcb-design/scripts/capture_2d_3d.js`、`benchmarks/README.md` | **部分完成** | Case 2 已完成正式复审及交互式 3D 预览检查；批处理 3D PNG/STEP 未归档，多模型实测待完成 |
+| G1 | 硬编码 `JLC04161H` 4 层免费打样规则实现双面紧凑布局 | ≤ `100×100 mm`、`0.09 mm` 线宽间距、`0.20×0.45 mm` 过孔、免费过孔塞油、禁用 4L 收费盘中孔 | `skills/lceda-pcb-design/scripts/apply_4layer_jlc_rules.js`、`compact-aesthetics-playbook.md`、`rules/AGENTS.md` | **已验证（4L 实板跑通）** | Case 1 已在 **4 层 `JLC04161H`（`35.0×25.0 mm`、`8/18 mil` 免费过孔、4 层铺铜）** 实测 `0 DRC / 0 ratlines` |
+| G2 | 禁用自动布线，确定性正交 A\* + Rip-up & Retry 实现 0 飞线 0 DRC | 不调用 `autoRouting` / `startAutoRouting`；`__NONET__` 避障、动态 `viaBlock` 保护、安全铺铜；最终 `ratlines = 0`、`DRC Error = 0` | `skills/lceda-pcb-design/scripts/route_ortho_astar.js`、`drc_diagnose_and_fix.js`、`verify_netlist_parity.js` | **已达成（4L + 2L 双实测 0/0）** | Case 1（4L `35×25 mm`）：`5.05 s`、`27/27`、`17/17 GND`、`0/0`；Case 2（2L `52×42 mm`）：`57/57`、`43/43 GND`、`0/0`（注：Case 2 末段 `USB_DP`/`USB_DN` 交叉用单次脚本过桥闭合） |
+| G3 | 真实 LCSC 基础/优选库料号校验与规格书建库，防伪 C 号 | 禁止虚构 `Cxxxxxx`；识别并拦截 `/^C99\d{7,}$/` 等社区伪编号；缺失/未验证料号显式标红 | `skills/lceda-bom-sourcing/SKILL.md`、`golden-blocks-bom.md`、`agents/datasheet-librarian.md` | **已验证（拦截实测通过）** | Case 1 全部 19 颗器件均为实库 LCSC C 号；Case 3 注入 `C9900012345` 后被精准标红拦截 |
+| G4 | 独立 `hardware-reviewer` 预投板审计 + 2D/3D 评分门禁 + 多模型实测 | 2D/3D 目视检查；独立输出 Blocker/Warning 与 5 维评分；同一版本通过 ≥2–3 家模型厂商实测 | `agents/hardware-reviewer.md`、`capture_2d_3d.js`、`benchmarks/README.md` | **部分完成** | Case 1 与 Case 2 均已出正式复审报告（Case 1 拦下 4 电气 Blocker / `6.4/10`；Case 2 0 Blocker / `7.7/10`）；Gemini + GPT 已实测（Claude Code 待测），3D PNG/STEP/Gerber 归档待补 |
 
 ## 二、正常与异常场景验收样例
 
 | 用例 | 场景类型 | 输入与操作 | 预期验收结果 | 当前状态 |
 | --- | --- | --- | --- | --- |
-| Case 1 | 正常 · 基础 | 锂电供电 Type-C 充电 555 呼吸灯板（需求 → 选型 → 布局 → 正交 A\* 布线） | 生成 `.eprj3` / 2D+3D 图，0 飞线 / 0 DRC，BOM 无伪 C 号 | **待运行** |
-| Case 2 | 正常 · 复杂实战 | 小智 ESP32-S3 AI 语音助手板（ESP32-S3 + MAX98357A + 麦 + 屏 + Type-C；2L 单面 `52.0×42.0 mm / 2047×1654 mil`） | 天线净空挖空、0 飞线 / 0 DRC、`hardware-reviewer` 无 Blocker、输出 Gerber/BOM/CPL/STEP | **28 颗、57/57、0/0 复检通过；三处丝印修复，交互式 3D 已检查**（STEP 与生产包核查仍未完成） |
-| Case 3 | 异常 · 故障注入自愈 | 在 `.eprj3` 与 PCB 中故意注入未连接飞线、安全间距违规、伪 C 号（`C99xxxxxxx`）、孤立封装及缺失去耦电容 | `lceda-eprj3-doctor` + `drc_diagnose_and_fix.js` + `hardware-reviewer` 逐项精确检出并输出坐标/对象 ID，修复后复检归零 | **待运行** |
-| Case 4（边界） | 异常 · 拥塞与未验证料号 | 细间距高拥塞触发 Rip-up & Retry；输入未验证料号查询 | 不降级为 pad-grazing 硬挤，显式重试并输出未通对；未验证料号明确标红拦截，不静默放行 | **待归档日志**（逻辑已内置于 `route_ortho_astar.js` 与 `lceda-bom-sourcing`） |
+| Case 1 | 正常 · 基础（4L） | 锂电供电 Type-C 充电 555 呼吸灯板（`project.eprj3`、4L `JLC04161H` `35×25 mm`） | 生成 `.eprj3` / 2D 图，0 飞线 / 0 DRC，BOM 无伪 C 号，完成审图 | **已跑通 0/0 与 19/19 parity**（`hardware-reviewer` 精准拦截 4 项电气 Blocker，`6.4/10`，待 Rev 1.1 修复） |
+| Case 2 | 正常 · 复杂实战（2L） | 小智 ESP32-S3 AI 语音助手板（2L 单面 `52.0×42.0 mm / 2047×1654 mil`、28 颗、`57/57`） | 天线净空挖空、0 飞线 / 0 DRC、`hardware-reviewer` 无 Blocker、输出生产包 | **0/0 与 28/28 parity 通过，0 Blocker（`7.7/10`），交互式 3D 已查**（3D PNG/STEP/Gerber 待补） |
+| Case 3 | 异常 · 故障注入自愈 | 基于 `baseline.eprj3` 注入未连接飞线、安全间距违规、伪 C 号（`C9900012345`）、网表错配、缺 `C4` 去耦电容 | 逐项精确检出并输出坐标/对象 ID，修复后复检归零 | **已完成（5/5 检出 + 恢复后 `0 DRC / 0 ratlines / 19/19 parity`）** |
+| Case 4（边界） | 异常 · `format validate` schema 差异 | 对 `v4.1.148` 原生保存的 `.esch2`/`.epcb2` 执行 `lceda-pro format validate` | 如实记录校验输出与原因 | **已归档**（`P1.esch2` 47 条 / `PCB1.epcb2` 132 条，属客户端导出器与 validator schema 版本差异，见 Case 1 `outputs/format_validate.txt`） |

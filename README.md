@@ -40,7 +40,7 @@ lceda-pro-skill/
 │           ├── verify_netlist_parity.js                    # 原理图/PCB 指定器件引脚网表对照
 │           ├── silkscreen_tidy.js                          # 丝印自动归位与功能脚标
 │           └── capture_2d_3d.js                            # 2D 画布 + 3D 光追渲染导出
-├── cases/                                                  # 3 个可运行测试案例规范与验收记录
+├── cases/                                                  # 3 个测试案例规范与验收记录
 ├── benchmarks/                                             # 多模型厂商兼容性实测模板与日志
 └── docs/
     ├── ACCEPTANCE.md                                       # 立项目标逐项验收表
@@ -111,32 +111,32 @@ lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scr
 
 | 编号 | 立项核心目标 | 当前状态 | 关键证据 / 缺口 |
 | --- | --- | --- | --- |
-| G1 | 硬编码 `JLC04161H` 4 层免费打样规则实现双面紧凑布局 | **已实现** | `apply_4layer_jlc_rules.js`、`compact-aesthetics-playbook.md` |
-| G2 | 禁用自动布线，确定性正交 A\* + Rip-up & Retry 实现 0 飞线 0 DRC | **已达成（2L 0/0）** | 引擎已升级为纯内存 Rip-up & Retry；Case 2（2L `52.0×42.0 mm / 2047×1654 mil`）实测 `57/57`、28 颗、5.0 mil 信号线、`ratlineCount: 0`、`drcTotal: 0`（`passed`） |
-| G3 | 真实 LCSC 基础/优选库料号校验与规格书建库，防伪 C 号 | **已实现** | `lceda-bom-sourcing`、`golden-blocks-bom.md`（锚点 `C165948`/`C2827654`/`C6186`） |
-| G4 | 独立 `hardware-reviewer` 预投板审计 + 2D/3D 评分门禁 + 多模型实测 | **Case 2 复审完成 / 其余验收待做** | Case 2 的 RF 净空、VBUS 保险丝、J1 标签和三处丝印已处理；交互式 3D 预览已检查，实时 `0 DRC / 0 ratlines`。STEP 与多模型实测待完成 |
+| G1 | 硬编码 `JLC04161H` 4 层免费打样规则实现双面紧凑布局 | **已验证（4L 实板跑通）** | Case 1 在 **4L `JLC04161H`（`35×25 mm`、`8/18 mil` 免费过孔、4 层铺铜）** 达成 `0 DRC / 0 ratlines` |
+| G2 | 禁用自动布线，确定性正交 A\* + Rip-up & Retry 实现 0 飞线 0 DRC | **已达成（4L + 2L 双实测 0/0）** | Case 1（4L `35×25 mm`）：`5.05 s`、`27/27`、`0/0`；Case 2（2L `52×42 mm`）：`57/57`、`43/43 GND`、`0/0` |
+| G3 | 真实 LCSC 基础/优选库料号校验与规格书建库，防伪 C 号 | **已验证（拦截实测通过）** | Case 1 19 颗均为真实 C 号；Case 3 注入 `C9900012345` 后精准标红拦截 |
+| G4 | 独立 `hardware-reviewer` 预投板审计 + 2D/3D 评分门禁 + 多模型实测 | **部分完成** | Case 1（拦下 4 电气 Blocker / `6.4/10`）与 Case 2（0 Blocker / `7.7/10`）均已正式复审；Gemini + GPT 已实测（Claude Code、3D PNG/STEP/Gerber 待补） |
 
 ---
 
-## 3 个可运行测试案例
+## 3 个测试案例
 
 说明与验收标准见 [cases/README.md](cases/README.md)：
 
 | 案例 | 类型 | 说明 | 当前状态 |
 | --- | --- | --- | --- |
-| [case1-555-breathing-led](cases/case1-555-breathing-led/README.md) | 正常 · 基础 | 锂电供电 Type-C 充电 555 呼吸灯板，端到端 0 DRC | 待运行 |
-| [case2-xiaozhi-esp32s3-4layer](cases/case2-xiaozhi-esp32s3-4layer/README.md) | 正常 · 复杂实战 | 小智 ESP32-S3 AI 语音助手（2L `52.0×42.0 mm / 2047×1654 mil` 单面贴装） | **28 颗、57/57、0 飞线 / 0 DRC 已复检；交互式 3D 已检查**（STEP 与制造包验收仍待做） |
-| [case3-fault-injection-doctor](cases/case3-fault-injection-doctor/README.md) | 异常 · 自愈验证 | 故障注入（飞线/间距冲突/伪 C 号/孤立封装）检出与修复 | 待运行 |
+| [case1-555-breathing-led](cases/case1-555-breathing-led/README.md) | 正常 · 基础（4L） | 锂电供电 Type-C 充电 555 呼吸灯板（`project.eprj3`、**4L `JLC04161H` `35×25 mm`**） | **已跑通 `0/0` 与 19/19 parity（`5.05 s`）；复审拦截 4 项电气 Blocker（`6.4/10`），待 Rev 1.1 修复** |
+| [case2-xiaozhi-esp32s3-4layer](cases/case2-xiaozhi-esp32s3-4layer/README.md) | 正常 · 复杂实战（2L） | 小智 ESP32-S3 AI 语音助手（2L `52.0×42.0 mm / 2047×1654 mil` 单面贴装） | **28 颗、`57/57`、`0/0`、`28/28 parity`；正式复审 `PASS WITH WARNINGS`（0 Blocker、`7.7/10`）** |
+| [case3-fault-injection-doctor](cases/case3-fault-injection-doctor/README.md) | 异常 · 自愈验证 | 基于 `baseline.eprj3` 注入 5 类故障（飞线/间距违规/伪 C 号/网表错配/缺去耦电容）并复检 | **已完成：5/5 精确检出，恢复后 `0 DRC / 0 飞线 / 19/19 parity` 通过** |
 
 ---
 
 ## 多模型厂商兼容性实测
 
-计划使用同一插件版本与上述 3 个案例在以下厂商完成验证，记录见 [benchmarks/README.md](benchmarks/README.md)：
+当前已使用同一套工具链在 2 家模型厂商完成实测（详情见 [benchmarks/README.md](benchmarks/README.md)）：
 
-- **Google**（Google Antigravity / Gemini）— 待归档实测日志
-- **Anthropic**（Claude Code）— 待归档实测日志
-- **OpenAI**（Codex）— 待归档实测日志
+- **Google**（Google Antigravity / Gemini）— Case 1 / Case 2 / Case 3 全部跑通并归档原始证据
+- **OpenAI**（Codex / GPT）— 完成 Case 2 `28/28` 全量网表 parity、0 DRC 复检与 `f83a380` 正式复审收口
+- **Anthropic**（Claude Code）— 待实测归档
 
 ---
 
