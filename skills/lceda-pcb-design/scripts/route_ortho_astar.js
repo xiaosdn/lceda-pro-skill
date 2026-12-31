@@ -1,9 +1,15 @@
-// Reusable JLCEDA Pro script: deterministic 2L/4L orthogonal A* precision router with Rip-up & Retry.
+// Reusable JLCEDA Pro script: deterministic 2L/4L orthogonal A* precision router with pure in-memory Rip-up & Retry.
 // ZERO built-in auto-router. ZERO relaxed pad-grazing passes. Unused __NONET__ pads locked as -1.
+// Features:
+//  - Real pad geometry via getState_Pad() (RECT/OVAL/ELLIPSE with rotation & mixed mm/mil TH pad guard, POLYGON world coords)
+//  - TH pad bbox unioned with holeBox inflated by +10 mil annular ring
+//  - 3-stage pure in-memory routing: (A) priorityNets critical corridors -> (B) planeNets (GND/+3V3) fanout vias & bridges -> (C) remaining signals with Rip-up & Retry
+//  - Single canvas commit after convergence (zero ghost traces!), safe copper pours (ANTENNA_KEEPOUT notched out), and full DRC diagnostics
+//
 // Invoke via:
 //   lceda-pro invoke --session <id> --timeout 180000 --code-file "<path>/route_ortho_astar.js" --args '{"boardWidth":1575,"boardHeight":1340}'
 
-const cfg = (typeof __CLI__ !== 'undefined' && __CLI__ && __CLI__.args) || {};
+const cfg = (typeof __CLI__ !== 'undefined' && __CLI__ && __CLI__.args) || (typeof globalThis !== 'undefined' && globalThis.__CLI__ && globalThis.__CLI__.args) || {};
 const W = typeof cfg.boardWidth === 'number' ? cfg.boardWidth : 1575;
 const H = typeof cfg.boardHeight === 'number' ? cfg.boardHeight : 1340;
 const GRID = typeof cfg.grid === 'number' ? cfg.grid : 5;
@@ -13,13 +19,17 @@ const VIA_HOLE = typeof cfg.viaHole === 'number' ? cfg.viaHole : 8;   // 0.20 mm
 const VIA_DIA = typeof cfg.viaDia === 'number' ? cfg.viaDia : 18;     // 0.45 mm
 const PLANE_NETS = Array.isArray(cfg.planeNets) ? cfg.planeNets : ['GND', '+3V3'];
 const PLANE_NET_SET = new Set(PLANE_NETS);
-const MAX_RIPUP_ROUNDS = Number.isInteger(cfg.maxRipupRounds) ? cfg.maxRipupRounds : 3;
-const DEFAULT_SIGNAL_WIDTH = typeof cfg.defaultSignalWidth === 'number' ? cfg.defaultSignalWidth : 5.5;
+const PRIORITY_NETS = new Set(Array.isArray(cfg.priorityNets) ? cfg.priorityNets : []);
+const MAX_RIPUP_ROUNDS = Number.isInteger(cfg.maxRipupRounds) ? cfg.maxRipupRounds : 15;
+const DEFAULT_SIGNAL_WIDTH = typeof cfg.defaultSignalWidth === 'number' ? cfg.defaultSignalWidth : 5.0;
 const FINE_ESCAPE_WIDTH = typeof cfg.fineEscapeWidth === 'number' ? cfg.fineEscapeWidth : 4.0;
 const NET_WIDTHS = (cfg.netWidths && typeof cfg.netWidths === 'object') ? cfg.netWidths : {};
 const ANTENNA_KEEPOUT = Array.isArray(cfg.antennaKeepout) && cfg.antennaKeepout.length === 4 ? cfg.antennaKeepout : null;
 const SLOT_KEEPOUTS = Array.isArray(cfg.slotKeepouts) ? cfg.slotKeepouts : [];
 const FINE_PITCH_BOXES = Array.isArray(cfg.finePitchBoxes) ? cfg.finePitchBoxes : [];
+const PAD_CLEARANCE = typeof cfg.padClearance === 'number' ? cfg.padClearance : 6.5;   // >= 0.152 mm (6 mil)
+const TRACK_CLEARANCE = typeof cfg.trackClearance === 'number' ? cfg.trackClearance : 5.0; // >= 0.102 mm (4 mil)
+const POUR_CLEARANCE = typeof cfg.pourClearance === 'number' ? cfg.pourClearance : 10;   // >= 0.254 mm (10 mil)
 const POUR_DEFS = Array.isArray(cfg.pourPours) ? cfg.pourPours : [
   { net: 'GND', layer: 15, name: 'IN1_GND' },
   { net: '+3V3', layer: 16, name: 'IN2_3V3' },
@@ -37,40 +47,109 @@ if (SHOULD_CLEAR) {
   }
 }
 
-// 2. Read fresh pad coordinates directly from canvas
+// 2. Read real pad geometry directly from JLCEDA Pro v4.1.148+ getState_Pad() / getState_Hole()
 const rawPads = await eda.pcb_PrimitivePad.getAll();
 if (!rawPads || !rawPads.length) {
   throw new Error('No pads found on PCB canvas. Sync schematic and save first.');
 }
 
-function findFineBox(p) {
+function findFineBox(x, y, layer) {
   for (const box of FINE_PITCH_BOXES) {
-    if (p.x >= box.x1 && p.x <= box.x2 && p.y >= box.y1 && p.y <= box.y2) {
-      if (box.layer == null || box.layer === p.layer) return box;
+    if (x >= box.x1 && x <= box.x2 && y >= box.y1 && y <= box.y2) {
+      if (box.layer == null || box.layer === layer) return box;
     }
   }
   return null;
 }
 
-const pads = rawPads.map(p => {
+function getHoleBBox(p, x, y, rotDeg) {
+  const hole = typeof p.getState_Hole === 'function' ? p.getState_Hole() : null;
+  if (!Array.isArray(hole) || hole.length < 2) return null;
+  const kind = String(hole[0] || '').toUpperCase();
+  if (kind === 'ROUND' && typeof hole[1] === 'number') {
+    const r = hole[1] / 2;
+    return { x1: x - r, y1: y - r, x2: x + r, y2: y + r };
+  }
+  if (kind === 'SLOT' && typeof hole[1] === 'number' && typeof hole[2] === 'number') {
+    const rad = (rotDeg || 0) * Math.PI / 180;
+    const c = Math.abs(Math.cos(rad));
+    const s = Math.abs(Math.sin(rad));
+    const bw = hole[1] * c + hole[2] * s;
+    const bh = hole[1] * s + hole[2] * c;
+    return { x1: x - bw / 2, y1: y - bh / 2, x2: x + bw / 2, y2: y + bh / 2 };
+  }
+  return null;
+}
+
+function getPadBBox(p, x, y, rotDeg, holeBox) {
+  const rad = (rotDeg || 0) * Math.PI / 180;
+  const c = Math.abs(Math.cos(rad));
+  const s = Math.abs(Math.sin(rad));
+  let res = null;
+  const shape = typeof p.getState_Pad === 'function' ? p.getState_Pad() : null;
+  if (Array.isArray(shape) && shape.length >= 2) {
+    const kind = String(shape[0] || '').toUpperCase();
+    if ((kind === 'RECT' || kind === 'OVAL' || kind === 'ELLIPSE') && typeof shape[1] === 'number' && typeof shape[2] === 'number') {
+      let rw = shape[1];
+      let rh = shape[2];
+      // JLCEDA Pro v4.1.148 mixed-unit TH pad quirk: ["ELLIPSE", 1.524, 60] or ["OVAL", 1.2, 70.9]
+      // where shape[1] is in mm while shape[2] is in mil.
+      if ((kind === 'ELLIPSE' || kind === 'OVAL') && rw > 0 && rw < 6 && rh >= 15) {
+        rw *= 39.3700787;
+      }
+      const bw = rw * c + rh * s;
+      const bh = rw * s + rh * c;
+      res = { x1: x - bw / 2, y1: y - bh / 2, x2: x + bw / 2, y2: y + bh / 2 };
+    } else if (kind === 'POLYGON' && Array.isArray(shape[1])) {
+      const arr = shape[1];
+      let minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
+      let i = 0;
+      while (i < arr.length) {
+        if (typeof arr[i] === 'string') { i++; continue; }
+        if (i + 1 < arr.length && typeof arr[i] === 'number' && typeof arr[i + 1] === 'number') {
+          const px = arr[i], py = arr[i + 1];
+          if (px < minX) minX = px;
+          if (px > maxX) maxX = px;
+          if (py < minY) minY = py;
+          if (py > maxY) maxY = py;
+          i += 2;
+        } else { i++; }
+      }
+      if (minX < maxX && minY < maxY) {
+        res = { x1: minX, y1: minY, x2: maxX, y2: maxY };
+      }
+    }
+  }
+  if (!res) res = { x1: x - 20, y1: y - 20, x2: x + 20, y2: y + 20 };
+  if (holeBox && p.getState_Layer() === 12) {
+    res.x1 = Math.min(res.x1, holeBox.x1 - 10);
+    res.y1 = Math.min(res.y1, holeBox.y1 - 10);
+    res.x2 = Math.max(res.x2, holeBox.x2 + 10);
+    res.y2 = Math.max(res.y2, holeBox.y2 + 10);
+  }
+  return { x1: res.x1, y1: res.y1, x2: res.x2, y2: res.y2, hw: (res.x2 - res.x1) / 2, hh: (res.y2 - res.y1) / 2 };
+}
+
+const pads = rawPads.map((p, idx) => {
   const x = p.getState_X();
   const y = p.getState_Y();
   const layer = p.getState_Layer();
+  const rot = typeof p.getState_Rotation === 'function' ? (p.getState_Rotation() || 0) : 0;
   const net = p.getState_Net() || '__NONET__';
   const isTH = layer === 12;
-  let hw = isTH ? 36 : 22;
-  let hh = isTH ? 36 : 22;
-  const sz = typeof p.getState_Size === 'function' ? p.getState_Size() : null;
-  if (Array.isArray(sz) && sz.length >= 2) {
-    hw = Math.max(6, Math.min(isTH ? 48 : 42, sz[0] / 2));
-    hh = Math.max(6, Math.min(isTH ? 48 : 42, sz[1] / 2));
-  }
-  const fbox = findFineBox({ x, y, layer });
-  if (fbox) {
-    hw = Math.min(hw, 14);
-    hh = Math.min(hh, 6);
-  }
-  return { x, y, ex: x, ey: y, layer, net, hw, hh, isTH, fbox, gx: Math.round(x / GRID), gy: Math.round(y / GRID) };
+  const holeBox = getHoleBBox(p, x, y, rot);
+  const bbox = getPadBBox(p, x, y, rot, holeBox);
+  const fbox = findFineBox(x, y, layer);
+  return {
+    idx,
+    x, y, ex: x, ey: y,
+    layer, rot, net,
+    hw: bbox.hw, hh: bbox.hh,
+    x1: bbox.x1, y1: bbox.y1, x2: bbox.x2, y2: bbox.y2,
+    holeBox,
+    isTH, fbox,
+    gx: Math.round(x / GRID), gy: Math.round(y / GRID)
+  };
 });
 
 // Compute staggered escape points for fine-pitch pads
@@ -80,7 +159,7 @@ for (const p of pads) {
   const b = p.fbox;
   const idx = boxCounters.get(b) || 0;
   boxCounters.set(b, idx + 1);
-  const baseLen = typeof b.baseLen === 'number' ? b.baseLen : 28;
+  const baseLen = typeof b.baseLen === 'number' ? b.baseLen : 32;
   const stepLen = typeof b.stepLen === 'number' ? b.stepLen : 12;
   const len = baseLen + (idx % 3) * stepLen;
   let dir = b.dir || 'AUTO';
@@ -90,38 +169,71 @@ for (const p of pads) {
     if (Math.abs(p.x - cx) >= Math.abs(p.y - cy)) dir = p.x >= cx ? 'R' : 'L';
     else dir = p.y >= cy ? 'U' : 'D';
   }
-  if (dir === 'R') p.ex = p.x + len;
-  else if (dir === 'L') p.ex = p.x - len;
-  else if (dir === 'U') p.ey = p.y + len;
-  else if (dir === 'D') p.ey = p.y - len;
+  let ex = p.x, ey = p.y;
+  if (dir === 'R') ex = Math.round((p.x2 + len) / GRID) * GRID;
+  else if (dir === 'L') ex = Math.round((p.x1 - len) / GRID) * GRID;
+  else if (dir === 'U') ey = Math.round((p.y2 + len) / GRID) * GRID;
+  else if (dir === 'D') ey = Math.round((p.y1 - len) / GRID) * GRID;
+  p.ex = Math.max(GRID * 5, Math.min(W - GRID * 5, ex));
+  p.ey = Math.max(GRID * 5, Math.min(H - GRID * 5, ey));
   p.gx = Math.round(p.ex / GRID);
   p.gy = Math.round(p.ey / GRID);
 }
 
-// Map net names -> IDs
 const netNames = [...new Set(pads.map(p => p.net))];
 const netToId = {};
 netNames.forEach((n, i) => { netToId[n] = i + 1; });
 
-// Occupancy grids:
-//  occNet: 0=free, -1=permanent keepout, >0=netId
-//  occOwner: 0=none/fixed, >0=pairId (for deterministic rip-up & retry)
-//  padOcc: 0=free, -1=unused __NONET__ pad (locked!), >0=netId
+// Pure in-memory occupancy grids (verified Pass 4 Safe Spacing: 0 formulas)
 const occNet = [new Int32Array(GX * GY), new Int32Array(GX * GY)];
 const occOwner = [new Int32Array(GX * GY), new Int32Array(GX * GY)];
 const padOcc = [new Int32Array(GX * GY), new Int32Array(GX * GY)];
 const staticViaBlock = new Uint8Array(GX * GY);
-const dynViaBlock = new Int32Array(GX * GY); // 0=free, >0=pairId
+const dynViaBlock = new Int32Array(GX * GY);
+
+const fixedLines = [];
+const fixedVias = [];
+const activePairs = new Map();
+
+function hasNearbyVia(vx, vy, minDist) {
+  for (const cv of fixedVias) {
+    if (Math.hypot(cv.x - vx, cv.y - vy) < minDist) return true;
+  }
+  for (const rec of activePairs.values()) {
+    for (const rv of rec.vias) {
+      if (Math.hypot(rv.x - vx, rv.y - vy) < minDist) return true;
+    }
+  }
+  return false;
+}
+
+function markPadRect(arr, lIdx, x1, y1, x2, y2, val) {
+  const gx1 = Math.max(0, Math.floor(x1 / GRID));
+  const gy1 = Math.max(0, Math.floor(y1 / GRID));
+  const gx2 = Math.min(GX - 1, Math.ceil(x2 / GRID));
+  const gy2 = Math.min(GY - 1, Math.ceil(y2 / GRID));
+  const target = arr[lIdx];
+  for (let gy = gy1; gy <= gy2; gy++) {
+    const row = gy * GX;
+    for (let gx = gx1; gx <= gx2; gx++) {
+      const cur = target[row + gx];
+      if (val === -1) target[row + gx] = -1;
+      else if (cur === 0 || cur === val) target[row + gx] = val;
+      else target[row + gx] = -1;
+    }
+  }
+}
 
 function markRect(arr, lIdx, x1, y1, x2, y2, val) {
   const gx1 = Math.max(0, Math.floor(x1 / GRID));
   const gy1 = Math.max(0, Math.floor(y1 / GRID));
   const gx2 = Math.min(GX - 1, Math.ceil(x2 / GRID));
   const gy2 = Math.min(GY - 1, Math.ceil(y2 / GRID));
+  const target = arr[lIdx];
   for (let gy = gy1; gy <= gy2; gy++) {
     const row = gy * GX;
     for (let gx = gx1; gx <= gx2; gx++) {
-      if (val === -1 || arr[lIdx][row + gx] === 0) arr[lIdx][row + gx] = val;
+      if (val === -1 || target[row + gx] === 0) target[row + gx] = val;
     }
   }
 }
@@ -155,6 +267,17 @@ function markViaRect(arr, x1, y1, x2, y2, val) {
   }
 }
 
+function markSegFixed(lIdx, x1, y1, x2, y2, halfClr, nid) {
+  const dist = Math.hypot(x2 - x1, y2 - y1);
+  const steps = Math.max(2, Math.ceil(dist / 3));
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const sx = x1 + (x2 - x1) * t;
+    const sy = y1 + (y2 - y1) * t;
+    markRect(occNet, lIdx, sx - halfClr, sy - halfClr, sx + halfClr, sy + halfClr, nid);
+  }
+}
+
 // 3. Static keepouts: board edges, RF antenna, mechanical slots
 const edgeM = 18;
 markRect(occNet, 0, 0, 0, W, edgeM, -1); markRect(occNet, 1, 0, 0, W, edgeM, -1);
@@ -166,7 +289,7 @@ if (ANTENNA_KEEPOUT) {
   const [x1, y1, x2, y2] = ANTENNA_KEEPOUT;
   markRect(occNet, 0, x1, y1, x2, y2, -1);
   markRect(occNet, 1, x1, y1, x2, y2, -1);
-  markViaRect(staticViaBlock, x1 - 10, y1 - 10, x2 + 10, y2 + 10, 1);
+  markViaRect(staticViaBlock, x1 - 12, y1 - 12, x2 + 12, y2 + 12, 1);
 }
 for (const [x1, y1, x2, y2] of SLOT_KEEPOUTS) {
   markRect(occNet, 0, x1, y1, x2, y2, -1);
@@ -174,24 +297,45 @@ for (const [x1, y1, x2, y2] of SLOT_KEEPOUTS) {
   markViaRect(staticViaBlock, x1 - 18, y1 - 18, x2 + 18, y2 + 18, 1);
 }
 
-// 4. Mark pads with strict clearance (lock unused __NONET__ pads as -1 permanently!)
+// 4. Real pad bboxes with DRC-compliant clearance (lock __NONET__ pads as -1 permanently!)
+const baseTrackHalf = DEFAULT_SIGNAL_WIDTH / 2;
+const padHalo = PAD_CLEARANCE + baseTrackHalf;
+const finePadHalo = PAD_CLEARANCE + FINE_ESCAPE_WIDTH / 2;
+const viaEdgeHalo = VIA_DIA / 2 + PAD_CLEARANCE + 2.0;
+const viaMinCenter = Math.ceil(VIA_DIA + PAD_CLEARANCE + 2);
+const viaCheckR = Math.ceil((VIA_DIA / 2 + PAD_CLEARANCE) / GRID);
+const viaCheckR2 = viaCheckR * viaCheckR + 1;
+
 for (const p of pads) {
   const val = p.net === '__NONET__' ? -1 : netToId[p.net];
-  const clr = p.fbox ? 3 : 7;
-  if (p.layer === 1 || p.layer === 12) markRect(padOcc, 0, p.x - p.hw - clr, p.y - p.hh - clr, p.x + p.hw + clr, p.y + p.hh + clr, val);
-  if (p.layer === 2 || p.layer === 12) markRect(padOcc, 1, p.x - p.hw - clr, p.y - p.hh - clr, p.x + p.hw + clr, p.y + p.hh + clr, val);
-  if (p.isTH) markViaRect(staticViaBlock, p.x - 42, p.y - 42, p.x + 42, p.y + 42, 1);
+  const halo = p.fbox ? finePadHalo : padHalo;
+  if (p.layer === 1 || p.layer === 12) {
+    markPadRect(padOcc, 0, p.x1 - halo, p.y1 - halo, p.x2 + halo, p.y2 + halo, val);
+  }
+  if (p.layer === 2 || p.layer === 12) {
+    markPadRect(padOcc, 1, p.x1 - halo, p.y1 - halo, p.x2 + halo, p.y2 + halo, val);
+  }
+  markViaRect(staticViaBlock, p.x1 - viaEdgeHalo, p.y1 - viaEdgeHalo, p.x2 + viaEdgeHalo, p.y2 + viaEdgeHalo, 1);
+  if (p.holeBox) {
+    const hh = VIA_DIA / 2 + 8.5;
+    markViaRect(staticViaBlock, p.holeBox.x1 - hh, p.holeBox.y1 - hh, p.holeBox.x2 + hh, p.holeBox.y2 + hh, 1);
+    const hVal = p.net === '__NONET__' ? -1 : netToId[p.net];
+    markPadRect(padOcc, 0, p.holeBox.x1 - 8, p.holeBox.y1 - 8, p.holeBox.x2 + 8, p.holeBox.y2 + 8, hVal);
+    markPadRect(padOcc, 1, p.holeBox.x1 - 8, p.holeBox.y1 - 8, p.holeBox.x2 + 8, p.holeBox.y2 + 8, hVal);
+  }
 }
 
-// 5. Commit staggered fine-pitch escape fanout stubs (4.0 mil)
-const escapeIds = [];
+// 5. Fine-pitch staggered escape fanout stubs (4.0 mil) — PURE IN-MEMORY
+let escapeCount = 0;
 for (const p of pads) {
   if ((p.ex !== p.x || p.ey !== p.y) && p.net !== '__NONET__' && !PLANE_NET_SET.has(p.net)) {
-    const line = await eda.pcb_PrimitiveLine.create(p.net, p.layer, p.x, p.y, p.ex, p.ey, FINE_ESCAPE_WIDTH, false);
-    if (line && typeof line.getState_PrimitiveId === 'function') escapeIds.push(line.getState_PrimitiveId());
+    fixedLines.push({ net: p.net, layer: p.layer, x1: p.x, y1: p.y, x2: p.ex, y2: p.ey, w: FINE_ESCAPE_WIDTH });
+    escapeCount++;
     const lIdx = p.layer === 2 ? 1 : 0;
     const nid = netToId[p.net];
-    markRect(occNet, lIdx, Math.min(p.x, p.ex) - 4, Math.min(p.y, p.ey) - 4, Math.max(p.x, p.ex) + 4, Math.max(p.y, p.ey) + 4, nid);
+    const ec = Math.ceil(FINE_ESCAPE_WIDTH / 2 + TRACK_CLEARANCE + baseTrackHalf) + 1;
+    markSegFixed(lIdx, p.x, p.y, p.ex, p.ey, ec, nid);
+    markViaRect(staticViaBlock, Math.min(p.x, p.ex) - 20, Math.min(p.y, p.ey) - 20, Math.max(p.x, p.ex) + 20, Math.max(p.y, p.ey) + 20, 1);
   }
 }
 
@@ -234,16 +378,96 @@ function viaFree(gx, gy, nid) {
   if (gx < 5 || gx >= GX - 5 || gy < 5 || gy >= GY - 5) return false;
   const vIdx = gy * GX + gx;
   if (staticViaBlock[vIdx] || dynViaBlock[vIdx]) return false;
-  for (let dy = -3; dy <= 3; dy++) {
-    for (let dx = -3; dx <= 3; dx++) {
+  if (hasNearbyVia(gx * GRID, gy * GRID, viaMinCenter)) return false;
+  for (let dy = -viaCheckR; dy <= viaCheckR; dy++) {
+    for (let dx = -viaCheckR; dx <= viaCheckR; dx++) {
+      if (dx * dx + dy * dy > viaCheckR2) continue;
       if (!cellFree(0, gx + dx, gy + dy, nid) || !cellFree(1, gx + dx, gy + dy, nid)) return false;
     }
   }
   return true;
 }
 
-// Strict A* (probe=false => hard obstacle; probe=true => high penalty on rip-up-able owners, NEVER on -1 or pads!)
-function astarRoute(pA, pB, nid, probe) {
+function segFree(lIdx, x1, y1, x2, y2, nid) {
+  const dist = Math.hypot(x2 - x1, y2 - y1);
+  const steps = Math.max(2, Math.ceil(dist / 2.5));
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const gx = Math.round((x1 + (x2 - x1) * t) / GRID);
+    const gy = Math.round((y1 + (y2 - y1) * t) / GRID);
+    if (gx < 4 || gx >= GX - 4 || gy < 4 || gy >= GY - 4) return false;
+    const flat = gy * GX + gx;
+    const oNet = occNet[lIdx][flat];
+    if (oNet !== 0 && oNet !== nid) return false;
+    const pVal = padOcc[lIdx][flat];
+    if (pVal !== 0 && pVal !== nid) return false;
+  }
+  return true;
+}
+
+function isInsideOwnPad(p, lIdx, gx, gy) {
+  if (!p || p.x1 == null) return false;
+  const px = gx * GRID, py = gy * GRID;
+  if (px < p.x1 - 2 || px > p.x2 + 2 || py < p.y1 - 2 || py > p.y2 + 2) return false;
+  const flat = gy * GX + gx;
+  const pVal = padOcc[lIdx][flat];
+  return pVal === 0 || pVal === netToId[p.net];
+}
+
+function buildMiteredRuns(pA, pB, path) {
+  const runs = [], vias = [];
+  let curRun = { l: path[0].l, pts: [[pA.ex, pA.ey]] };
+  for (let i = 1; i < path.length; i++) {
+    const prev = path[i - 1], curr = path[i];
+    if (curr.l !== prev.l) {
+      const vx = prev.gx * GRID, vy = prev.gy * GRID;
+      curRun.pts.push([vx, vy]); runs.push(curRun); vias.push({ x: vx, y: vy });
+      curRun = { l: curr.l, pts: [[vx, vy]] };
+    } else {
+      curRun.pts.push([curr.gx * GRID, curr.gy * GRID]);
+    }
+  }
+  curRun.pts.push([pB.ex, pB.ey]); runs.push(curRun);
+
+  const segs = [];
+  for (const run of runs) {
+    const pts = [run.pts[0]];
+    for (let i = 1; i < run.pts.length - 1; i++) {
+      const a = pts[pts.length - 1], b = run.pts[i], c = run.pts[i + 1];
+      if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 1) continue;
+      const cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+      if (Math.abs(cross) > 1e-3) pts.push(b);
+    }
+    const last = run.pts[run.pts.length - 1];
+    if (Math.hypot(last[0] - pts[pts.length - 1][0], last[1] - pts[pts.length - 1][1]) >= 1) pts.push(last);
+
+    const mitered = [pts[0]];
+    for (let i = 1; i < pts.length - 1; i++) {
+      const p0 = pts[i - 1], p1 = pts[i], p2 = pts[i + 1];
+      const v1x = p0[0] - p1[0], v1y = p0[1] - p1[1];
+      const v2x = p2[0] - p1[0], v2y = p2[1] - p1[1];
+      const l1 = Math.hypot(v1x, v1y), l2 = Math.hypot(v2x, v2y);
+      const dot = (v1x * v2x + v1y * v2y) / (l1 * l2 || 1);
+      if (Math.abs(dot) < 0.05 && l1 > 8 && l2 > 8) {
+        const m = Math.min(7, l1 * 0.25, l2 * 0.25);
+        mitered.push([p1[0] + (v1x / l1) * m, p1[1] + (v1y / l1) * m]);
+        mitered.push([p1[0] + (v2x / l2) * m, p1[1] + (v2y / l2) * m]);
+      } else { mitered.push(p1); }
+    }
+    mitered.push(pts[pts.length - 1]);
+
+    const layerId = run.l === 0 ? 1 : 2;
+    for (let i = 0; i < mitered.length - 1; i++) {
+      const a = mitered[i], b = mitered[i + 1];
+      if (Math.hypot(b[0] - a[0], b[1] - a[1]) >= 0.5) {
+        segs.push({ layer: layerId, x1: a[0], y1: a[1], x2: b[0], y2: b[1] });
+      }
+    }
+  }
+  return { segs, vias };
+}
+
+function astarRoute(pA, pB, nid, probe, allowExtraWidth) {
   const N = GX * GY * 2;
   const gScore = new Float32Array(N); gScore.fill(1e9);
   const parent = new Int32Array(N); parent.fill(-1);
@@ -265,7 +489,7 @@ function astarRoute(pA, pB, nid, probe) {
 
   const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
   let foundIdx = -1, iters = 0;
-  while (heap.size > 0 && iters < 140000) {
+  while (heap.size > 0 && iters < 200000) {
     iters++;
     const cur = heap.pop(); const idx = cur.idx;
     if (closed[idx]) continue; closed[idx] = 1;
@@ -281,15 +505,32 @@ function astarRoute(pA, pB, nid, probe) {
       const nIdx = (lIdx * GY + ny) * GX + nx;
       if (closed[nIdx]) continue;
       const flat = ny * GX + nx;
+
+      const isEndpoint = (nx === egx && ny === egy && endLayers.has(lIdx)) || (nx === sgx && ny === sgy && startLayers.includes(lIdx));
       const pVal = padOcc[lIdx][flat];
-      const nearPad = (Math.abs(nx - egx) <= 2 && Math.abs(ny - egy) <= 2) || (Math.abs(nx - sgx) <= 2 && Math.abs(ny - sgy) <= 2);
-      if (!nearPad && pVal !== 0 && pVal !== nid) continue; // NEVER graze pads or __NONET__ (-1)!
+      if (!isEndpoint && pVal !== 0 && pVal !== nid) {
+        if (!isInsideOwnPad(pA, lIdx, nx, ny) && !isInsideOwnPad(pB, lIdx, nx, ny)) continue;
+      }
 
       const oNet = occNet[lIdx][flat];
       let extra = 0;
       if (oNet !== 0 && oNet !== nid) {
         if (!probe || oNet === -1 || occOwner[lIdx][flat] === 0) continue;
-        extra = 45.0; // rip-up cost for existing routed pair
+        extra = 45.0;
+      }
+      if (allowExtraWidth && !isEndpoint) {
+        const px1 = nx + dy, py1 = ny - dx;
+        const px2 = nx - dy, py2 = ny + dx;
+        if (px1 >= 4 && px1 < GX - 4 && py1 >= 4 && py1 < GY - 4) {
+          const pv = padOcc[lIdx][py1 * GX + px1];
+          const ov = occNet[lIdx][py1 * GX + px1];
+          if ((pv !== 0 && pv !== nid) || (ov === -1)) continue;
+        }
+        if (px2 >= 4 && px2 < GX - 4 && py2 >= 4 && py2 < GY - 4) {
+          const pv = padOcc[lIdx][py2 * GX + px2];
+          const ov = occNet[lIdx][py2 * GX + px2];
+          if ((pv !== 0 && pv !== nid) || (ov === -1)) continue;
+        }
       }
       const stepCost = (lIdx === 0 ? (dx !== 0 ? 1.0 : 1.35) : (dy !== 0 ? 1.0 : 1.35)) + extra;
       const ng = cg + stepCost;
@@ -301,7 +542,9 @@ function astarRoute(pA, pB, nid, probe) {
     const nl = 1 - lIdx;
     const vIdx = (nl * GY + gy) * GX + gx;
     if (!closed[vIdx] && !staticViaBlock[gy * GX + gx]) {
-      const canVia = probe ? (padOcc[0][gy * GX + gx] === 0 || padOcc[0][gy * GX + gx] === nid) && (padOcc[1][gy * GX + gx] === 0 || padOcc[1][gy * GX + gx] === nid) : viaFree(gx, gy, nid);
+      const canVia = probe
+        ? (padOcc[0][gy * GX + gx] === 0 || padOcc[0][gy * GX + gx] === nid) && (padOcc[1][gy * GX + gx] === 0 || padOcc[1][gy * GX + gx] === nid)
+        : viaFree(gx, gy, nid);
       if (canVia) {
         const extra = (probe && dynViaBlock[gy * GX + gx] > 0) ? 55.0 : 0;
         const ng = cg + 14.0 + extra;
@@ -325,92 +568,57 @@ function astarRoute(pA, pB, nid, probe) {
   return path;
 }
 
-// Track active committed pairs so rip-up can delete primitives & rebuild occupancy cleanly
-const activePairs = new Map(); // pairId -> { pair, lineIds, viaIds, cells, viaBoxes }
+const vcFixed = Math.ceil(VIA_DIA / 2 + PAD_CLEARANCE + baseTrackHalf) + 1;
+const tcFixed = Math.ceil(DEFAULT_SIGNAL_WIDTH / 2 + TRACK_CLEARANCE + baseTrackHalf) + 1;
 
-async function commitPair(pair, path) {
-  const { pairId, net, nid, pA, pB, width } = pair;
-  const runs = [], vias = [];
-  const lineIds = [], viaIds = [];
-  const cells = [], viaBoxes = [];
-  let curRun = { l: path[0].l, pts: [[pA.ex, pA.ey]] };
-  const trackClr = width >= 8 ? 7 : 5;
-
-  for (let i = 1; i < path.length; i++) {
-    const prev = path[i - 1], curr = path[i];
-    if (curr.l !== prev.l) {
-      const vx = prev.gx * GRID, vy = prev.gy * GRID;
-      curRun.pts.push([vx, vy]); runs.push(curRun); vias.push([vx, vy]);
-      markOwnerRect(0, vx - 14, vy - 14, vx + 14, vy + 14, nid, pairId);
-      markOwnerRect(1, vx - 14, vy - 14, vx + 14, vy + 14, nid, pairId);
-      cells.push([0, vx - 14, vy - 14, vx + 14, vy + 14], [1, vx - 14, vy - 14, vx + 14, vy + 14]);
-      markViaRect(dynViaBlock, vx - 26, vy - 26, vx + 26, vy + 26, pairId);
-      viaBoxes.push([vx - 26, vy - 26, vx + 26, vy + 26]);
-      curRun = { l: curr.l, pts: [[vx, vy]] };
-    } else {
-      const cx = curr.gx * GRID, cy = curr.gy * GRID;
-      curRun.pts.push([cx, cy]);
-      markOwnerRect(curr.l, cx - trackClr, cy - trackClr, cx + trackClr, cy + trackClr, nid, pairId);
-      cells.push([curr.l, cx - trackClr, cy - trackClr, cx + trackClr, cy + trackClr]);
-    }
-  }
-  curRun.pts.push([pB.ex, pB.ey]); runs.push(curRun);
-
-  for (const [vx, vy] of vias) {
-    const v = await eda.pcb_PrimitiveVia.create(net, vx, vy, VIA_HOLE, VIA_DIA);
-    if (v && typeof v.getState_PrimitiveId === 'function') viaIds.push(v.getState_PrimitiveId());
-  }
-
-  for (const run of runs) {
-    // Compress collinear points
-    const pts = [run.pts[0]];
-    for (let i = 1; i < run.pts.length - 1; i++) {
-      const a = pts[pts.length - 1], b = run.pts[i], c = run.pts[i + 1];
-      if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 1) continue;
-      const cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
-      if (Math.abs(cross) > 1e-3) pts.push(b);
-    }
-    const last = run.pts[run.pts.length - 1];
-    if (Math.hypot(last[0] - pts[pts.length - 1][0], last[1] - pts[pts.length - 1][1]) >= 1) pts.push(last);
-
-    // Apply short 45-degree miters
-    const mitered = [pts[0]];
-    for (let i = 1; i < pts.length - 1; i++) {
-      const p0 = pts[i - 1], p1 = pts[i], p2 = pts[i + 1];
-      const v1x = p0[0] - p1[0], v1y = p0[1] - p1[1];
-      const v2x = p2[0] - p1[0], v2y = p2[1] - p1[1];
-      const l1 = Math.hypot(v1x, v1y), l2 = Math.hypot(v2x, v2y);
-      const dot = (v1x * v2x + v1y * v2y) / (l1 * l2 || 1);
-      if (Math.abs(dot) < 0.05 && l1 > 8 && l2 > 8) {
-        const m = Math.min(8, l1 * 0.3, l2 * 0.3);
-        mitered.push([p1[0] + (v1x / l1) * m, p1[1] + (v1y / l1) * m]);
-        mitered.push([p1[0] + (v2x / l2) * m, p1[1] + (v2y / l2) * m]);
-      } else { mitered.push(p1); }
-    }
-    mitered.push(pts[pts.length - 1]);
-
-    const layerId = run.l === 0 ? 1 : 2;
-    for (let i = 0; i < mitered.length - 1; i++) {
-      const a = mitered[i], b = mitered[i + 1];
-      if (Math.hypot(b[0] - a[0], b[1] - a[1]) >= 0.5) {
-        const nearFine = FINE_PITCH_BOXES.some(fb =>
-          (a[0] >= fb.x1 - 40 && a[0] <= fb.x2 + 40 && a[1] >= fb.y1 - 40 && a[1] <= fb.y2 + 40) ||
-          (b[0] >= fb.x1 - 40 && b[0] <= fb.x2 + 40 && b[1] >= fb.y1 - 40 && b[1] <= fb.y2 + 40)
-        );
-        const w = nearFine ? Math.min(width, FINE_ESCAPE_WIDTH) : width;
-        const ln = await eda.pcb_PrimitiveLine.create(net, layerId, a[0], a[1], b[0], b[1], w, false);
-        if (ln && typeof ln.getState_PrimitiveId === 'function') lineIds.push(ln.getState_PrimitiveId());
-      }
-    }
-  }
-  activePairs.set(pairId, { pair, lineIds, viaIds, cells, viaBoxes });
+function commitFixedVia(net, nid, vx, vy) {
+  if (hasNearbyVia(vx, vy, viaMinCenter)) return false;
+  fixedVias.push({ net, x: vx, y: vy });
+  markRect(occNet, 0, vx - vcFixed, vy - vcFixed, vx + vcFixed, vy + vcFixed, nid);
+  markRect(occNet, 1, vx - vcFixed, vy - vcFixed, vx + vcFixed, vy + vcFixed, nid);
+  markViaRect(staticViaBlock, vx - viaMinCenter, vy - viaMinCenter, vx + viaMinCenter, vy + viaMinCenter, 1);
+  return true;
 }
 
-async function ripupPair(pairId) {
+function commitPairInMemory(pair, path) {
+  const { pairId, net, nid, pA, pB, width } = pair;
+  const { segs, vias } = buildMiteredRuns(pA, pB, path);
+  const cells = [], viaBoxes = [];
+  const trackClr = Math.ceil(width / 2 + TRACK_CLEARANCE + baseTrackHalf) + 1;
+
+  for (const v of vias) {
+    markOwnerRect(0, v.x - vcFixed, v.y - vcFixed, v.x + vcFixed, v.y + vcFixed, nid, pairId);
+    markOwnerRect(1, v.x - vcFixed, v.y - vcFixed, v.x + vcFixed, v.y + vcFixed, nid, pairId);
+    cells.push([0, v.x - vcFixed, v.y - vcFixed, v.x + vcFixed, v.y + vcFixed], [1, v.x - vcFixed, v.y - vcFixed, v.x + vcFixed, v.y + vcFixed]);
+    markViaRect(dynViaBlock, v.x - viaMinCenter, v.y - viaMinCenter, v.x + viaMinCenter, v.y + viaMinCenter, pairId);
+    viaBoxes.push([v.x - viaMinCenter, v.y - viaMinCenter, v.x + viaMinCenter, v.y + viaMinCenter]);
+  }
+
+  const lines = [];
+  for (const s of segs) {
+    const nearFine = FINE_PITCH_BOXES.some(fb =>
+      (s.x1 >= fb.x1 - 55 && s.x1 <= fb.x2 + 55 && s.y1 >= fb.y1 - 55 && s.y1 <= fb.y2 + 55) ||
+      (s.x2 >= fb.x1 - 55 && s.x2 <= fb.x2 + 55 && s.y2 >= fb.y1 - 55 && s.y2 <= fb.y2 + 55)
+    );
+    const w = nearFine ? Math.min(width, FINE_ESCAPE_WIDTH) : width;
+    lines.push({ net, layer: s.layer, x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2, w });
+    const lIdx = s.layer === 2 ? 1 : 0;
+    const dist = Math.hypot(s.x2 - s.x1, s.y2 - s.y1);
+    const steps = Math.max(2, Math.ceil(dist / 5));
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const sx = s.x1 + (s.x2 - s.x1) * t;
+      const sy = s.y1 + (s.y2 - s.y1) * t;
+      markOwnerRect(lIdx, sx - trackClr, sy - trackClr, sx + trackClr, sy + trackClr, nid, pairId);
+      cells.push([lIdx, sx - trackClr, sy - trackClr, sx + trackClr, sy + trackClr]);
+    }
+  }
+  activePairs.set(pairId, { pair, lines, vias: vias.map(v => ({ net, x: v.x, y: v.y })), cells, viaBoxes });
+}
+
+function ripupPairInMemory(pairId) {
   const rec = activePairs.get(pairId);
   if (!rec) return null;
-  if (rec.lineIds.length) await eda.pcb_PrimitiveLine.delete(rec.lineIds);
-  if (rec.viaIds.length) await eda.pcb_PrimitiveVia.delete(rec.viaIds);
   activePairs.delete(pairId);
   return rec.pair;
 }
@@ -438,7 +646,63 @@ function rebuildDynamicOcc() {
   }
 }
 
-// 6. Build MST connection pairs sorted by explicit netOrder or auto shortest-span
+function runRipupLoop(pairsToRoute, maxRounds) {
+  let queue = pairsToRoute.slice();
+  let failed = [];
+  let ripups = 0;
+
+  for (let round = 0; round <= maxRounds; round++) {
+    const nextFailed = [];
+    const rippedBack = [];
+
+    for (const pair of queue) {
+      const needExtra = pair.width >= 7;
+      const path = astarRoute(pair.pA, pair.pB, pair.nid, false, needExtra);
+      if (path) {
+        commitPairInMemory(pair, path);
+        continue;
+      }
+      if (round < maxRounds) {
+        const probePath = astarRoute(pair.pA, pair.pB, pair.nid, true, false);
+        if (probePath) {
+          const blockers = new Set();
+          for (const node of probePath) {
+            const flat = node.gy * GX + node.gx;
+            const o = occOwner[node.l][flat];
+            if (o > 0 && o !== pair.pairId) blockers.add(o);
+            const vo = dynViaBlock[flat];
+            if (vo > 0 && vo !== pair.pairId) blockers.add(vo);
+          }
+          if (blockers.size > 0 && blockers.size <= 8) {
+            for (const bid of blockers) {
+              const ripped = ripupPairInMemory(bid);
+              if (ripped) { rippedBack.push(ripped); ripups++; }
+            }
+            rebuildDynamicOcc();
+            const retryPath = astarRoute(pair.pA, pair.pB, pair.nid, false, needExtra);
+            if (retryPath) {
+              commitPairInMemory(pair, retryPath);
+              continue;
+            }
+          }
+        }
+      }
+      nextFailed.push(pair);
+    }
+
+    failed = nextFailed;
+    if (rippedBack.length === 0 && failed.length === 0) break;
+    if (round < maxRounds && rippedBack.length > 0) {
+      queue = failed.concat(rippedBack);
+    } else {
+      failed = failed.concat(rippedBack);
+      break;
+    }
+  }
+  return { failed, ripups };
+}
+
+// Build MST pairs split into priorityPairs (Stage 6A) and normalPairs (Stage 6C)
 const byNet = {};
 for (const p of pads) {
   if (p.net === '__NONET__' || PLANE_NET_SET.has(p.net)) continue;
@@ -453,7 +717,8 @@ const remainingNets = Object.keys(byNet).filter(n => !netOrder.includes(n));
 remainingNets.sort((a, b) => byNet[a].length - byNet[b].length);
 netOrder = netOrder.concat(remainingNets);
 
-const allPairs = [];
+const priorityPairs = [];
+const normalPairs = [];
 let nextPairId = 1;
 for (const net of netOrder) {
   const nPads = byNet[net];
@@ -473,114 +738,209 @@ for (const net of netOrder) {
     const pA = connected[bi];
     const pB = remaining.splice(bj, 1)[0];
     connected.push(pB);
-    allPairs.push({ pairId: nextPairId++, net, nid, pA, pB, width });
+    const pair = { pairId: nextPairId++, net, nid, pA, pB, width };
+    if (PRIORITY_NETS.has(net)) priorityPairs.push(pair);
+    else normalPairs.push(pair);
   }
 }
 
-// 7. Route with strict Rip-up & Retry loop
-let queue = allPairs.slice();
-let failedPairs = [];
+// 6A. Pre-bridge directly adjacent same-net SMD pins (e.g., QFN parallel +5V pins 20 mil apart),
+//     then route PRIORITY_NETS FIRST before plane vias lock tight corridors, and freeze them!
 let ripupCount = 0;
-
-for (let round = 0; round <= MAX_RIPUP_ROUNDS; round++) {
-  const nextFailed = [];
-  const rippedBack = [];
-
-  for (const pair of queue) {
-    const path = astarRoute(pair.pA, pair.pB, pair.nid, false);
-    if (path) {
-      await commitPair(pair, path);
-      continue;
+const priorityFailed = [];
+const allSigPairs = priorityPairs.concat(normalPairs);
+const directBridgedIds = new Set();
+for (const pair of allSigPairs) {
+  const { pA, pB, net, nid } = pair;
+  if (pA.layer === pB.layer && (pA.layer === 1 || pA.layer === 2)) {
+    const d = Math.hypot(pA.x - pB.x, pA.y - pB.y);
+    if (d <= 28) {
+      // Straight center-to-center bridge directly between adjacent same-net pads (no U-turn!)
+      fixedLines.push({ net, layer: pA.layer, x1: pA.x, y1: pA.y, x2: pB.x, y2: pB.y, w: Math.max(FINE_ESCAPE_WIDTH, 5.0) });
+      markSegFixed(pA.layer === 2 ? 1 : 0, pA.x, pA.y, pB.x, pB.y, tcFixed, nid);
+      directBridgedIds.add(pair.pairId);
     }
-    if (round < MAX_RIPUP_ROUNDS) {
-      // Probe path allowed to cross lower/existing routed owners (never pads or -1)
-      const probePath = astarRoute(pair.pA, pair.pB, pair.nid, true);
-      if (probePath) {
-        const blockers = new Set();
-        for (const node of probePath) {
-          const flat = node.gy * GX + node.gx;
-          const o = occOwner[node.l][flat];
-          if (o > 0 && o !== pair.pairId) blockers.add(o);
-          const vo = dynViaBlock[flat];
-          if (vo > 0 && vo !== pair.pairId) blockers.add(vo);
-        }
-        if (blockers.size > 0 && blockers.size <= 4) {
-          for (const bid of blockers) {
-            const ripped = await ripupPair(bid);
-            if (ripped) { rippedBack.push(ripped); ripupCount++; }
-          }
-          rebuildDynamicOcc();
-          const retryPath = astarRoute(pair.pA, pair.pB, pair.nid, false);
-          if (retryPath) {
-            await commitPair(pair, retryPath);
-            continue;
-          }
-        }
+  }
+}
+const priorityPairsActive = priorityPairs.filter(p => !directBridgedIds.has(p.pairId));
+const normalPairsActive = normalPairs.filter(p => !directBridgedIds.has(p.pairId));
+
+if (priorityPairsActive.length > 0) {
+  const resA = runRipupLoop(priorityPairsActive, 8);
+  ripupCount += resA.ripups;
+  priorityFailed.push(...resA.failed);
+  for (const l of [0, 1]) {
+    const ownArr = occOwner[l];
+    for (let i = 0; i < ownArr.length; i++) ownArr[i] = 0;
+  }
+  for (let i = 0; i < dynViaBlock.length; i++) {
+    if (dynViaBlock[i] > 0) {
+      staticViaBlock[i] = 1;
+      dynViaBlock[i] = 0;
+    }
+  }
+  for (const rec of activePairs.values()) {
+    for (const l of rec.lines) fixedLines.push(l);
+    for (const v of rec.vias) fixedVias.push(v);
+  }
+  activePairs.clear();
+}
+
+// 6B. Route plane-net (GND/+3V3) fanout vias & cluster bridges cleanly around priority corridors
+const planeViaCounts = {};
+const planeBridgeCounts = {};
+const planeViaFailed = [];
+
+function findPlaneViaTarget(tp, nid, maxRadiusCells) {
+  const lIdx = tp.layer === 2 ? 1 : 0;
+  for (let dist = 4; dist <= Math.min(20, maxRadiusCells); dist++) {
+    const offsets = [[dist, 0], [-dist, 0], [0, dist], [0, -dist], [dist, dist], [-dist, -dist], [dist, -dist], [-dist, dist]];
+    for (const [dx, dy] of offsets) {
+      const gx = tp.gx + dx, gy = tp.gy + dy;
+      if (!viaFree(gx, gy, nid)) continue;
+      const vx = gx * GRID, vy = gy * GRID;
+      if (segFree(lIdx, tp.x, tp.y, vx, vy, nid)) {
+        return { gx, gy, vx, vy, mode: 'direct' };
       }
     }
-    nextFailed.push(pair);
   }
-
-  failedPairs = nextFailed;
-  if (rippedBack.length === 0 && failedPairs.length === 0) break;
-  if (round < MAX_RIPUP_ROUNDS && (rippedBack.length > 0)) {
-    queue = failedPairs.concat(rippedBack);
-  } else {
-    failedPairs = failedPairs.concat(rippedBack);
-    break;
+  for (let dist = 5; dist <= maxRadiusCells; dist += 2) {
+    const cands = [];
+    for (let dx = -dist; dx <= dist; dx += 2) cands.push([dx, -dist], [dx, dist]);
+    for (let dy = -dist + 2; dy <= dist - 2; dy += 2) cands.push([-dist, dy], [dist, dy]);
+    for (const [dx, dy] of cands) {
+      const gx = tp.gx + dx, gy = tp.gy + dy;
+      if (!viaFree(gx, gy, nid)) continue;
+      const vx = gx * GRID, vy = gy * GRID;
+      const fakeTarget = { x: vx, y: vy, ex: vx, ey: vy, x1: vx - 2, y1: vy - 2, x2: vx + 2, y2: vy + 2, layer: tp.layer, net: tp.net, gx, gy };
+      const path = astarRoute(tp, fakeTarget, nid, false, false);
+      if (path) return { gx, gy, vx, vy, mode: 'astar', path };
+    }
   }
+  return null;
 }
 
-// 8. Drop dedicated local plane vias for SMD pads on planeNets
-const planeViaCounts = {};
 for (const targetNet of PLANE_NETS) {
   const nid = netToId[targetNet] || 999;
   const tPads = pads.filter(p => p.net === targetNet && (p.layer === 1 || p.layer === 2));
+  const hasVia = new Set();
   let count = 0;
+  let bridges = 0;
+
   for (const tp of tPads) {
-    let placed = false;
-    for (const dist of [4, 5, 6, 7, 8, 9, 10]) {
-      const offsets = [[dist, 0], [-dist, 0], [0, dist], [0, -dist], [dist, dist], [-dist, -dist], [dist, -dist], [-dist, dist]];
-      for (const [dx, dy] of offsets) {
-        const gx = tp.gx + dx, gy = tp.gy + dy;
-        if (viaFree(gx, gy, nid)) {
-          const vx = gx * GRID, vy = gy * GRID;
-          await eda.pcb_PrimitiveLine.create(targetNet, tp.layer, tp.x, tp.y, vx, vy, 5.5, false);
-          await eda.pcb_PrimitiveVia.create(targetNet, vx, vy, VIA_HOLE, VIA_DIA);
-          markRect(occNet, 0, vx - 14, vy - 14, vx + 14, vy + 14, nid);
-          markRect(occNet, 1, vx - 14, vy - 14, vx + 14, vy + 14, nid);
-          markViaRect(staticViaBlock, vx - 26, vy - 26, vx + 26, vy + 26, 1);
-          count++; placed = true; break;
+    const lIdx = tp.layer === 2 ? 1 : 0;
+    const target = findPlaneViaTarget(tp, nid, 44);
+    if (!target) continue;
+    if (target.mode === 'direct') {
+      fixedLines.push({ net: targetNet, layer: tp.layer, x1: tp.x, y1: tp.y, x2: target.vx, y2: target.vy, w: DEFAULT_SIGNAL_WIDTH });
+      markSegFixed(lIdx, tp.x, tp.y, target.vx, target.vy, tcFixed, nid);
+      commitFixedVia(targetNet, nid, target.vx, target.vy);
+    } else {
+      const { segs, vias } = buildMiteredRuns(tp, { ex: target.vx, ey: target.vy }, target.path);
+      for (const s of segs) {
+        fixedLines.push({ net: targetNet, layer: s.layer, x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2, w: DEFAULT_SIGNAL_WIDTH });
+        markSegFixed(s.layer === 2 ? 1 : 0, s.x1, s.y1, s.x2, s.y2, tcFixed, nid);
+      }
+      for (const v of vias) commitFixedVia(targetNet, nid, v.x, v.y);
+      commitFixedVia(targetNet, nid, target.vx, target.vy);
+    }
+    hasVia.add(tp.idx);
+    count++;
+  }
+
+  let progressed = true;
+  while (progressed) {
+    progressed = false;
+    for (const tp of tPads) {
+      if (hasVia.has(tp.idx)) continue;
+      const lIdx = tp.layer === 2 ? 1 : 0;
+      let best = null, bestD = 260;
+      for (const nb of tPads) {
+        if (!hasVia.has(nb.idx) || nb.layer !== tp.layer) continue;
+        const d = Math.hypot(nb.x - tp.x, nb.y - tp.y);
+        if (d < bestD && segFree(lIdx, tp.x, tp.y, nb.x, nb.y, nid)) {
+          bestD = d; best = nb;
         }
       }
-      if (placed) break;
+      if (best) {
+        fixedLines.push({ net: targetNet, layer: tp.layer, x1: tp.x, y1: tp.y, x2: best.x, y2: best.y, w: DEFAULT_SIGNAL_WIDTH });
+        markSegFixed(lIdx, tp.x, tp.y, best.x, best.y, tcFixed, nid);
+        hasVia.add(tp.idx);
+        bridges++;
+        progressed = true;
+      }
+    }
+  }
+
+  for (const tp of tPads) {
+    if (hasVia.has(tp.idx)) continue;
+    const targets = tPads
+      .filter(nb => hasVia.has(nb.idx))
+      .sort((a, b) => Math.hypot(a.x - tp.x, a.y - tp.y) - Math.hypot(b.x - tp.x, b.y - tp.y))
+      .slice(0, 6);
+    for (const nb of targets) {
+      const path = astarRoute(tp, nb, nid, false, false);
+      if (path) {
+        const { segs, vias } = buildMiteredRuns(tp, nb, path);
+        for (const s of segs) {
+          fixedLines.push({ net: targetNet, layer: s.layer, x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2, w: DEFAULT_SIGNAL_WIDTH });
+          markSegFixed(s.layer === 2 ? 1 : 0, s.x1, s.y1, s.x2, s.y2, tcFixed, nid);
+        }
+        for (const v of vias) commitFixedVia(targetNet, nid, v.x, v.y);
+        hasVia.add(tp.idx);
+        bridges++;
+        break;
+      }
+    }
+  }
+
+  for (const tp of tPads) {
+    if (!hasVia.has(tp.idx)) {
+      planeViaFailed.push({ net: targetNet, x: Math.round(tp.x), y: Math.round(tp.y), L: tp.layer });
     }
   }
   planeViaCounts[targetNet] = count;
+  planeBridgeCounts[targetNet] = bridges;
 }
 
-// 9. Build safe pour polygon cutting out RF antenna keepout and left/right edge slots
-const pourMargin = 18;
+// 6C. Route remaining signal pairs with pure in-memory Rip-up & Retry
+const resC = runRipupLoop(normalPairsActive, MAX_RIPUP_ROUNDS);
+ripupCount += resC.ripups;
+const failedPairs = priorityFailed.concat(resC.failed);
+
+// 7. SINGLE clean canvas commit for all vias & lines
+for (const v of fixedVias) {
+  await eda.pcb_PrimitiveVia.create(v.net, v.x, v.y, VIA_HOLE, VIA_DIA);
+}
+for (const rec of activePairs.values()) {
+  for (const v of rec.vias) {
+    await eda.pcb_PrimitiveVia.create(v.net, v.x, v.y, VIA_HOLE, VIA_DIA);
+  }
+}
+for (const l of fixedLines) {
+  await eda.pcb_PrimitiveLine.create(l.net, l.layer, l.x1, l.y1, l.x2, l.y2, l.w, false);
+}
+for (const rec of activePairs.values()) {
+  for (const l of rec.lines) {
+    await eda.pcb_PrimitiveLine.create(l.net, l.layer, l.x1, l.y1, l.x2, l.y2, l.w, false);
+  }
+}
+
+// 8. Build safe pour polygon cutting out RF antenna keepout
+const pourMargin = 16;
 function buildSafePourPolygon() {
-  // Base clockwise rectangle starting bottom-left; notch out antenna (top) & left-edge slots
   const pts = [pourMargin, pourMargin, 'L', W - pourMargin, pourMargin, W - pourMargin, H - pourMargin];
   if (ANTENNA_KEEPOUT) {
     const [ax1, ay1, ax2] = ANTENNA_KEEPOUT;
     pts.push(ax2, H - pourMargin, ax2, ay1, ax1, ay1, ax1, H - pourMargin);
   }
-  pts.push(pourMargin, H - pourMargin);
-  // Notch out left-edge slots (e.g. USB-C mechanical mounting slots)
-  const leftSlots = SLOT_KEEPOUTS.filter(s => s[0] <= pourMargin + 20).sort((a, b) => b[3] - a[3]);
-  for (const [, sy1, sx2, sy2] of leftSlots) {
-    pts.push(pourMargin, sy2, sx2, sy2, sx2, sy1, pourMargin, sy1);
-  }
-  pts.push(pourMargin, pourMargin);
+  pts.push(pourMargin, H - pourMargin, pourMargin, pourMargin);
   return eda.pcb_MathPolygon.createPolygon(pts);
 }
 
 const safePoly = buildSafePourPolygon();
 for (const pdef of POUR_DEFS) {
-  const pour = await eda.pcb_PrimitivePour.create(pdef.net, pdef.layer, safePoly, 'solid', false, pdef.name, 0, 8, false);
+  const pour = await eda.pcb_PrimitivePour.create(pdef.net, pdef.layer, safePoly, 'solid', false, pdef.name, 0, POUR_CLEARANCE, false);
   if (pour && typeof pour.rebuildCopperRegion === 'function') {
     await pour.rebuildCopperRegion();
   }
@@ -592,20 +952,27 @@ await eda.pcb_Document.save();
 const lines = await eda.pcb_PrimitiveLine.getAll();
 const vias = await eda.pcb_PrimitiveVia.getAll();
 const ratlines = await eda.pcb_Document.getRatlines();
-const rCount = (ratlines && ratlines.total != null) ? ratlines.total : (Array.isArray(ratlines) ? ratlines.length : 0);
+const rItems = (ratlines && ratlines.items) ? ratlines.items : (Array.isArray(ratlines) ? ratlines : []);
+const rCount = (ratlines && ratlines.total != null) ? ratlines.total : rItems.length;
 const drc = await eda.pcb_Drc.checkDetailed(true, false);
 const vList = (drc && drc.violations) ? drc.violations : [];
 const drcByType = {};
 for (const v of vList) drcByType[v.errorType] = (drcByType[v.errorType] || 0) + 1;
 
+const totalPairs = priorityPairs.length + normalPairs.length;
+const routedPairs = totalPairs - failedPairs.length;
+
 return {
   boardSizeMil: [W, H],
-  routedPairs: activePairs.size,
-  totalPairs: allPairs.length,
-  failedPairs: failedPairs.map(f => ({ net: f.net, a: [f.pA.x, f.pA.y], b: [f.pB.x, f.pB.y] })),
+  routedPairs,
+  totalPairs,
+  priorityCount: priorityPairs.length,
+  failedPairs: failedPairs.map(f => ({ net: f.net, a: [Math.round(f.pA.x), Math.round(f.pA.y), f.pA.layer], b: [Math.round(f.pB.x), Math.round(f.pB.y), f.pB.layer] })),
   ripupCount,
-  escapeCount: escapeIds.length,
+  escapeCount,
   planeViaCounts,
+  planeBridgeCounts,
+  planeViaFailed,
   lineCount: (lines || []).length,
   viaCount: (vias || []).length,
   ratlineCount: rCount,
