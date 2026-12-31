@@ -128,6 +128,12 @@ lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scr
 | [case2-xiaozhi-esp32s3-4layer](cases/case2-xiaozhi-esp32s3-4layer/README.md) | 正常 · 复杂实战（2L） | 小智 ESP32-S3 AI 语音助手（2L `52.0×42.0 mm / 2047×1654 mil` 单面贴装） | **28 颗、`57/57`、`0/0`、`28/28 parity`；正式复审 `PASS WITH WARNINGS`（0 Blocker、`7.7/10`）** |
 | [case3-fault-injection-doctor](cases/case3-fault-injection-doctor/README.md) | 异常 · 自愈验证 | 基于 `baseline.eprj3` 注入 5 类故障（飞线/间距违规/伪 C 号/网表错配/缺去耦电容）并复检 | **已完成：5/5 精确检出，恢复后 `0 DRC / 0 飞线 / 19/19 parity` 通过** |
 
+### PCB 图片预览
+
+下图是 Case 3 故障注入前的基线 PCB（与 Case 1 使用相同的板级源文件）：
+
+![Case 3 故障注入前的基线 PCB 2D 图](cases/case3-fault-injection-doctor/outputs/pcb_2d.png)
+
 ---
 
 ## 多模型厂商兼容性实测
