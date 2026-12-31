@@ -1,0 +1,12 @@
+{
+  "ok": true,
+  "value": {
+    "rebuiltPours": 4,
+    "drcTotal": 0,
+    "drcState": "passed",
+    "groups": {},
+    "ratlineCount": 0,
+    "ratlines": []
+  },
+  "durationMs": 4192
+}

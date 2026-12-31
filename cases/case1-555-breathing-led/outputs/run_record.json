@@ -1,0 +1,66 @@
+{
+  "case": "case1-555-breathing-led",
+  "date": "2026-12-31",
+  "revision": "Rev 1.0 (4L JLC04161H prototype)",
+  "environment": {
+    "os": "Windows",
+    "lceda_pro_version": "4.1.148.7025a4ca",
+    "mode": "HALF_OFFLINE",
+    "project_path": "cases/case1-555-breathing-led/project.eprj3/Case1_555_Breathing_LED.eprj3"
+  },
+  "board": {
+    "widthMm": 35.0,
+    "heightMm": 25.0,
+    "widthMil": 1378,
+    "heightMil": 984,
+    "copperLayers": 4,
+    "stackup": "JLC04161H (Top=1, In1_GND=15, In2_GND=16, Bot_GND=2)",
+    "components": 19,
+    "nets": 14,
+    "viaMil": [8, 18],
+    "signalWidthMil": 5.0,
+    "powerWidthMil": 10.0
+  },
+  "routing": {
+    "engine": "route_ortho_astar.js (zero auto-router)",
+    "durationMs": 5047,
+    "routedPairs": 27,
+    "totalPairs": 27,
+    "failedPairs": [],
+    "planeViaCounts": { "GND": 17 },
+    "planeViaFailed": [],
+    "stitchViaCount": 14,
+    "ripupCount": 0,
+    "lineCount": 292,
+    "viaCount": 45
+  },
+  "verification": {
+    "schErcErrors": 0,
+    "rebuiltPours": 4,
+    "drcTotal": 0,
+    "drcState": "passed",
+    "ratlineCount": 0,
+    "netlistParityPassed": true,
+    "netlistParityComponents": 19,
+    "formatValidateFinding": {
+      "P1.esch2": { "ok": false, "error": 47, "warning": 1, "info": 1 },
+      "PCB1.epcb2": { "ok": false, "error": 132, "warning": 0, "info": 1 },
+      "note": "Validator/exporter schema version mismatch on native v4.1.148 output (e.g., RULE_SELECTOR.parent=null)"
+    }
+  },
+  "hardwareReviewer": {
+    "verdict": "FAIL (BLOCKERS PRESENT)",
+    "score": "6.4 / 10",
+    "blockers": ["B-01 NE555DR 4.5V min vs Li-ion VBAT", "B-02 Q1/LED2 blue Vf headroom & R5 loading", "B-03 F1 500mA hold vs 600mA PROG", "B-04 LED1/LED2 Pin1/2 polarity verification"],
+    "note": "Independently validates hardware-reviewer catching genuine electrical bugs even when ERC/DRC/netlist parity all read 0/passed."
+  },
+  "artifacts": [
+    "project.eprj3/",
+    "outputs/pcb_2d.png",
+    "outputs/drc_report.json",
+    "outputs/netlist_report.json",
+    "outputs/format_validate.txt",
+    "outputs/hardware_review.md",
+    "outputs/run_record.json"
+  ]
+}
