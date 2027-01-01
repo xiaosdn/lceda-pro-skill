@@ -10,6 +10,8 @@
 //   lceda-pro invoke --session <id> --timeout 180000 --code-file "<path>/route_ortho_astar.js" --args '{"boardWidth":1575,"boardHeight":1340}'
 
 const cfg = (typeof __CLI__ !== 'undefined' && __CLI__ && __CLI__.args) || (typeof globalThis !== 'undefined' && globalThis.__CLI__ && globalThis.__CLI__.args) || {};
+const COPPER_LAYERS = Number(cfg.layers);
+if (COPPER_LAYERS !== 2 && COPPER_LAYERS !== 4) throw new Error('args.layers must explicitly be 2 or 4. This router uses Top/Bottom signal layers for both profiles; 4L inner layers are reference pours only.');
 const W = typeof cfg.boardWidth === 'number' ? cfg.boardWidth : 1575;
 const H = typeof cfg.boardHeight === 'number' ? cfg.boardHeight : 1340;
 const GRID = typeof cfg.grid === 'number' ? cfg.grid : 5;
@@ -17,10 +19,16 @@ const GX = Math.floor(W / GRID) + 1;
 const GY = Math.floor(H / GRID) + 1;
 const VIA_HOLE = typeof cfg.viaHole === 'number' ? cfg.viaHole : 8;   // 0.20 mm
 const VIA_DIA = typeof cfg.viaDia === 'number' ? cfg.viaDia : 18;     // 0.45 mm
-const PLANE_NETS = Array.isArray(cfg.planeNets) ? cfg.planeNets : ['GND', '+3V3'];
+const PLANE_NETS = Array.isArray(cfg.planeNets) ? cfg.planeNets : (COPPER_LAYERS === 2 ? ['GND'] : ['GND', '+3V3']);
 const PLANE_NET_SET = new Set(PLANE_NETS);
 const PRIORITY_NETS = new Set(Array.isArray(cfg.priorityNets) ? cfg.priorityNets : []);
 const MAX_RIPUP_ROUNDS = Number.isInteger(cfg.maxRipupRounds) ? cfg.maxRipupRounds : 15;
+const MAX_ROUTE_MS = cfg.maxRouteMs == null ? 90000 : Number(cfg.maxRouteMs);
+const MAX_ASTAR_ITERS = cfg.maxAstarIterations == null ? 200000 : Number(cfg.maxAstarIterations);
+if (!Number.isInteger(MAX_ROUTE_MS) || MAX_ROUTE_MS < 1000 || MAX_ROUTE_MS > 150000) throw new Error('args.maxRouteMs must be an integer from 1000 to 150000.');
+if (!Number.isInteger(MAX_ASTAR_ITERS) || MAX_ASTAR_ITERS < 1000 || MAX_ASTAR_ITERS > 500000) throw new Error('args.maxAstarIterations must be an integer from 1000 to 500000.');
+const routeDeadline = Date.now() + MAX_ROUTE_MS;
+let routeTimedOut = false;
 const DEFAULT_SIGNAL_WIDTH = typeof cfg.defaultSignalWidth === 'number' ? cfg.defaultSignalWidth : 5.0;
 const FINE_ESCAPE_WIDTH = typeof cfg.fineEscapeWidth === 'number' ? cfg.fineEscapeWidth : 4.0;
 const NET_WIDTHS = (cfg.netWidths && typeof cfg.netWidths === 'object') ? cfg.netWidths : {};
@@ -32,14 +40,22 @@ const TRACK_CLEARANCE = typeof cfg.trackClearance === 'number' ? cfg.trackCleara
 const POUR_CLEARANCE = typeof cfg.pourClearance === 'number' ? cfg.pourClearance : 10;   // >= 0.254 mm (10 mil)
 const STITCH_PITCH_MIL = typeof cfg.stitchPitchMil === 'number' ? cfg.stitchPitchMil : 0;
 const THERMAL_VIA_CLUSTERS = Array.isArray(cfg.thermalViaClusters) ? cfg.thermalViaClusters : [];
-const POUR_DEFS = Array.isArray(cfg.pourPours) ? cfg.pourPours : [
+const defaultPourDefs = COPPER_LAYERS === 2 ? [
+  { net: 'GND', layer: 2, name: 'BOT_GND' },
+  { net: 'GND', layer: 1, name: 'TOP_GND' }
+] : [
   { net: 'GND', layer: 15, name: 'IN1_GND' },
   { net: '+3V3', layer: 16, name: 'IN2_3V3' },
   { net: 'GND', layer: 2, name: 'BOT_GND' },
   { net: 'GND', layer: 1, name: 'TOP_GND' }
 ];
+const POUR_DEFS = Array.isArray(cfg.pourPours) ? cfg.pourPours : defaultPourDefs;
+if (COPPER_LAYERS === 2 && POUR_DEFS.some(p => p.layer === 15 || p.layer === 16)) {
+  throw new Error('2L routing cannot create inner-layer pours 15/16. Remove them from args.pourPours.');
+}
 const SHOULD_CLEAR = cfg.clearExisting !== false;
 const operationWarnings = [];
+if (routeTimedOut) operationWarnings.push({ stage: 'routing', error: `Elapsed time exceeded ${MAX_ROUTE_MS} ms; remaining pairs were not retried.` });
 
 // 1. Optional clean slate
 if (SHOULD_CLEAR) {
@@ -491,7 +507,7 @@ function astarRoute(pA, pB, nid, probe, allowExtraWidth) {
 
   const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
   let foundIdx = -1, iters = 0;
-  while (heap.size > 0 && iters < 200000) {
+  while (heap.size > 0 && iters < MAX_ASTAR_ITERS && Date.now() < routeDeadline) {
     iters++;
     const cur = heap.pop(); const idx = cur.idx;
     if (closed[idx]) continue; closed[idx] = 1;
@@ -557,6 +573,7 @@ function astarRoute(pA, pB, nid, probe, allowExtraWidth) {
       }
     }
   }
+  if (Date.now() >= routeDeadline) routeTimedOut = true;
   if (foundIdx === -1) return null;
   const path = [];
   let cur = foundIdx;
@@ -653,18 +670,25 @@ function runRipupLoop(pairsToRoute, maxRounds) {
   let failed = [];
   let ripups = 0;
 
-  for (let round = 0; round <= maxRounds; round++) {
+  for (let round = 0; round <= maxRounds && Date.now() < routeDeadline; round++) {
     const nextFailed = [];
     const rippedBack = [];
 
-    for (const pair of queue) {
+    for (let queueIndex = 0; queueIndex < queue.length; queueIndex++) {
+      const pair = queue[queueIndex];
+      if (Date.now() >= routeDeadline) {
+        routeTimedOut = true;
+        nextFailed.push(...queue.slice(queueIndex).map(p => ({ ...p, blockerPairIds: [] })));
+        break;
+      }
       const needExtra = pair.width >= 7;
       const path = astarRoute(pair.pA, pair.pB, pair.nid, false, needExtra);
       if (path) {
         commitPairInMemory(pair, path);
         continue;
       }
-      if (round < maxRounds) {
+      let blockerPairIds = [];
+      if (round < maxRounds && !routeTimedOut) {
         const probePath = astarRoute(pair.pA, pair.pB, pair.nid, true, false);
         if (probePath) {
           const blockers = new Set();
@@ -675,6 +699,7 @@ function runRipupLoop(pairsToRoute, maxRounds) {
             const vo = dynViaBlock[flat];
             if (vo > 0 && vo !== pair.pairId) blockers.add(vo);
           }
+          blockerPairIds = Array.from(blockers).sort((a, b) => a - b);
           if (blockers.size > 0 && blockers.size <= 8) {
             for (const bid of blockers) {
               const ripped = ripupPairInMemory(bid);
@@ -689,12 +714,12 @@ function runRipupLoop(pairsToRoute, maxRounds) {
           }
         }
       }
-      nextFailed.push(pair);
+      nextFailed.push({ ...pair, blockerPairIds });
     }
 
     failed = nextFailed;
     if (rippedBack.length === 0 && failed.length === 0) break;
-    if (round < maxRounds && rippedBack.length > 0) {
+    if (!routeTimedOut && round < maxRounds && rippedBack.length > 0) {
       queue = failed.concat(rippedBack);
     } else {
       failed = failed.concat(rippedBack);
@@ -985,40 +1010,57 @@ for (const rec of activePairs.values()) {
   }
 }
 
-// 8. Enforce native NO_POURS/NO_WIRES/NO_FILLS keepout region on ANTENNA_KEEPOUT across all pour layers
+// 8. Enforce native NO_POURS/NO_WIRES/NO_FILLS regions on antenna and slot
+// rectangles across every pour layer. The pour polygon stays rectangular;
+// arbitrary interior cutouts cannot be represented safely as a single simple
+// polygon, so the native keepout region carries the copper subtraction.
 const oldRegs = await eda.pcb_PrimitiveRegion.getAll();
 const antRegIds = (oldRegs || []).filter(r => {
   const rn = r.getState_RegionName ? r.getState_RegionName() : '';
   const rt = r.getState_RuleType ? r.getState_RuleType() : [];
   const hasKeepoutRules = Array.isArray(rt) && rt.includes(7) && rt.includes(5);
-  return rn === 'ANT_KEEPOUT' || (SHOULD_CLEAR && ANTENNA_KEEPOUT && hasKeepoutRules);
+  return rn === 'ANT_KEEPOUT' || /^SLOT_KEEPOUT_\d+$/.test(rn) || (SHOULD_CLEAR && (ANTENNA_KEEPOUT || SLOT_KEEPOUTS.length) && hasKeepoutRules);
 }).map(r => r.getState_PrimitiveId());
 if (antRegIds.length) {
   await eda.pcb_PrimitiveRegion.delete(antRegIds);
 }
-if (ANTENNA_KEEPOUT) {
-  const [ax1, ay1, ax2, ay2] = ANTENNA_KEEPOUT;
-  const antPoly = eda.pcb_MathPolygon.createPolygon([ax1, ay1, 'L', ax2, ay1, ax2, ay2, ax1, ay2, ax1, ay1]);
-  const regLayers = [...new Set(POUR_DEFS.map(p => p.layer))];
-  for (const rl of regLayers) {
+function normalizeRect(rect) {
+  if (!Array.isArray(rect) || rect.length !== 4 || !rect.every(Number.isFinite)) return null;
+  const [x1, y1, x2, y2] = rect;
+  const normalized = [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)];
+  return normalized[0] < normalized[2] && normalized[1] < normalized[3] ? normalized : null;
+}
+async function createKeepout(rect, name, stage) {
+  const normalized = normalizeRect(rect);
+  if (!normalized) {
+    operationWarnings.push({ stage, name, error: 'Keepout must be a finite non-empty [x1,y1,x2,y2] rectangle.' });
+    return;
+  }
+  const [x1, y1, x2, y2] = normalized;
+  const polygon = eda.pcb_MathPolygon.createPolygon([x1, y1, 'L', x2, y1, x2, y2, x1, y2, x1, y1]);
+  for (const layer of [...new Set(POUR_DEFS.map(p => p.layer))]) {
     try {
-      await eda.pcb_PrimitiveRegion.create(rl, antPoly, [7, 5, 6, 8], 'ANT_KEEPOUT', 0, false);
-    } catch (e) {
-      operationWarnings.push({ stage: 'createAntennaKeepout', layer: rl, error: String(e && e.message ? e.message : e) });
+      await eda.pcb_PrimitiveRegion.create(layer, polygon, [7, 5, 6, 8], name, 0, false);
+    } catch (error) {
+      operationWarnings.push({ stage, name, layer, error: String(error && error.message ? error.message : error) });
     }
   }
 }
+if (ANTENNA_KEEPOUT) await createKeepout(ANTENNA_KEEPOUT, 'ANT_KEEPOUT', 'createAntennaKeepout');
+for (let index = 0; index < SLOT_KEEPOUTS.length; index++) {
+  await createKeepout(SLOT_KEEPOUTS[index], `SLOT_KEEPOUT_${index + 1}`, 'createSlotKeepout');
+}
 
-// Build safe pour polygon cutting out RF antenna keepout as well
+// The native keepout regions above carve all requested rectangles, including
+// interior slots and antennas on any board edge, without a self-intersecting
+// hand-built outer polygon.
 const pourMargin = 16;
 function buildSafePourPolygon() {
-  const pts = [pourMargin, pourMargin, 'L', W - pourMargin, pourMargin, W - pourMargin, H - pourMargin];
-  if (ANTENNA_KEEPOUT) {
-    const [ax1, ay1, ax2] = ANTENNA_KEEPOUT;
-    pts.push(ax2, H - pourMargin, ax2, ay1, ax1, ay1, ax1, H - pourMargin);
-  }
-  pts.push(pourMargin, H - pourMargin, pourMargin, pourMargin);
-  return eda.pcb_MathPolygon.createPolygon(pts);
+  return eda.pcb_MathPolygon.createPolygon([
+    pourMargin, pourMargin, 'L', W - pourMargin, pourMargin,
+    W - pourMargin, H - pourMargin, pourMargin, H - pourMargin,
+    pourMargin, pourMargin
+  ]);
 }
 
 const safePoly = buildSafePourPolygon();
@@ -1051,13 +1093,16 @@ for (const v of vList) drcByType[v.errorType] = (drcByType[v.errorType] || 0) + 
 
 const totalPairs = priorityPairs.length + normalPairs.length;
 const routedPairs = totalPairs - failedPairs.length;
+if (routeTimedOut && !operationWarnings.some(item => item.stage === 'routing')) {
+  operationWarnings.push({ stage: 'routing', error: `Elapsed time exceeded ${MAX_ROUTE_MS} ms; remaining pairs were not retried.` });
+}
 
 return {
   boardSizeMil: [W, H],
   routedPairs,
   totalPairs,
   priorityCount: priorityPairs.length,
-  failedPairs: failedPairs.map(f => ({ net: f.net, a: [Math.round(f.pA.x), Math.round(f.pA.y), f.pA.layer], b: [Math.round(f.pB.x), Math.round(f.pB.y), f.pB.layer] })),
+  failedPairs: failedPairs.map(f => ({ net: f.net, a: [Math.round(f.pA.x), Math.round(f.pA.y), f.pA.layer], b: [Math.round(f.pB.x), Math.round(f.pB.y), f.pB.layer], blockerPairIds: f.blockerPairIds || [] })),
   ripupCount,
   escapeCount,
   thermalViaCount,
@@ -1067,6 +1112,10 @@ return {
   planeViaFailed,
   lineCount: (lines || []).length,
   viaCount: (vias || []).length,
+  copperLayers: COPPER_LAYERS,
+  signalLayers: [1, 2],
+  maxRouteMs: MAX_ROUTE_MS,
+  routeTimedOut,
   ratlineCount: rCount,
   drcTotal: vList.length,
   drcByType,

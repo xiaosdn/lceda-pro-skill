@@ -10,8 +10,10 @@ Perform a systematic "CT scan" on any `.eprj3` project folder or live JLCEDA Pro
 ## Audit Checklist (Run in Order)
 
 1. **Format & Schema Gate (`format validate`)**
-   - Run `lceda-pro format validate` on every `.esch2`, `.epcb2`, and `.epan2` file in the `.eprj3` project directory.
-   - Fix any JSON syntax, document header, required field, cross-atom reference, or grouping errors immediately using the line/field/hint reported by the validator.
+   - First record the installed client edition/build and inspect `format validate --help`; validator flags and schema coverage can differ by version. Run validation on every `.esch2`, `.epcb2`, and `.epan2` file and preserve the raw result.
+   - Check both the CLI envelope and nested `value.ok`, `value.summary`, and `value.problems`. Do not treat top-level `ok:true` as a pass when `value.ok:false`.
+   - When a project was saved by a newer client than the validator knows, classify each finding: JSON/header corruption and broken references are actionable; unknown/extra fields or schema-version mismatches need comparison with the installed `doc format`, the file's client version, and live editor behavior. Do not waive required-field or reference errors just because other records are version noise. Use lenient/max-problem options only when the installed `--help` confirms them, and record the chosen mode.
+   - Fix confirmed structural errors using the line/field/hint reported by the validator; never rewrite a native project merely to silence an unverified version mismatch.
 2. **Netlist & Naming Hygiene**
    - Scan for accidental duplicate suffixes like `_1(1)`, case-mismatch rails (`GND` vs `gnd`, `3V3` vs `+3V3`), and single-node floating nets.
    - Verify power and ground nets form closed loops across all schematic sheets.

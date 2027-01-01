@@ -1,17 +1,17 @@
-# lceda-pro 嘉立创4层Skill
+# lceda-pro 嘉立创 PCB 设计 Skill
 
 > 参赛话题：**#嘉立创EDA AI生态热身赛**
 >
 > 参赛赛道：**AI Agent 赛道（Agent Skill / Workflow）** · 参赛项目名：`lceda-pro 嘉立创4层Skill` · 作者：王云
 
-面向嘉立创 EDA 专业版（`lceda-pro`）的全流程 AI 硬件设计 Agent Skill 与确定性正交 A\* 布线工具链。基于官方原生 **MCP (`stdio`)** + CLI 脚本桥接 + `.eprj3` 结构诊断，解决当前 AI 画板依赖自动布线导致飞线杂乱、板框臃肿、DRC 与伪 LCSC 料号报错频发、难以直接免费打样的痛点。
+面向嘉立创 EDA 专业版（`lceda-pro`）的全流程 AI 硬件设计 Agent Skill 与确定性正交 A\* 布线工具链。基于官方原生 **MCP (`stdio`)** + CLI 脚本桥接 + `.eprj3` 结构诊断，按密度和制造需求选择 2 层或 4 层设计。
 
 ---
 
 ## 核心能力与架构
 
 - **零第三方桥接**：直连官方 `lceda-pro --mcp stdio` 与 CLI（`doc api` / `doc format` 动态探测接口）。
-- **硬编码 `JLC04161H` 4 层免费打样规则**：≤ `100×100 mm`、`0.09 mm` 线宽间距、`0.20×0.45 mm` 过孔、免费过孔塞油与狗骨扇出，禁用 4L 收费盘中孔。
+- **显式 2L/4L 规则预设**：按层数和铜厚选择对应参数；4L 可选 `JLC04161H` 工艺，规则脚本只改白名单字段并在配置不兼容时失败关闭。
 - **禁用自动布线**：内置参数化正交 A\* 布线引擎（交错 `4.0 mil` 细间距扇出、`__NONET__` 空脚避障、`viaBlock` 保护、Rip-up & Retry 拆线重试、天线与 USB 槽孔双挖空铺铜）。
 - **双审闭环**：`lceda-eprj3-doctor` 体检 + DRC/ratline 诊断 + `hardware-reviewer` 独立审图；预投板门禁为零 Blocker、零 DRC、零飞线、评分 ≥ `7.5/10`，优秀目标 ≥ `8.5/10`。
 - **防伪料号**：优先检索 LCSC 基础库/优选库真实 `Cxxxxxx` 编号，禁止虚构或将伪 C 号静默放行。
@@ -39,7 +39,9 @@ lceda-pro-skill/
 │           ├── drc_diagnose_and_fix.js                     # DRC 分组坐标诊断与飞线导出
 │           ├── verify_netlist_parity.js                    # 原理图/PCB 指定器件引脚网表对照
 │           ├── silkscreen_tidy.js                          # 丝印自动归位与功能脚标
-│           └── capture_2d_3d.js                            # 2D 画布 + 3D 光追渲染导出
+│           ├── capture_2d_3d.js                            # 2D 画布 + 可选 3D 光追渲染
+│           └── export_fab_pack.js                          # 预检后导出 Gerber/BOM/CPL/STEP
+├── scripts/validate_repo.mjs                                # JSON / JS / frontmatter / link checks
 ├── cases/                                                  # 3 个测试案例规范与验收记录
 ├── benchmarks/                                             # 多模型厂商兼容性实测模板与日志
 └── docs/
@@ -69,8 +71,8 @@ lceda-pro-skill/
    - 宿主平台差异配置见 [docs/MULTI_HOST_SETUP.md](docs/MULTI_HOST_SETUP.md)。
 3. 校验桥接健康与脚本语法：
    ```powershell
-   # 检查 JS 引擎脚本语法（scripts/*.js 为 lceda-pro invoke 的 async 函数体，需按 AsyncFunction 校验）
-   node -e "const fs=require('fs'),p=require('path'),d='skills/lceda-pcb-design/scripts',AF=Object.getPrototypeOf(async function(){}).constructor;for(const f of fs.readdirSync(d).filter(x=>x.endsWith('.js'))){new AF('eda','args',fs.readFileSync(p.join(d,f),'utf8'));console.log('OK',f)}"
+   # 校验 JSON、全部 EDA async 脚本、Skill frontmatter 与相对 Markdown 链接
+   node scripts/validate_repo.mjs
 
    # 检查嘉立创 CLI / MCP 连接（Windows PowerShell 需加 | Out-String 捕获标准输出）
    lceda-pro doctor | Out-String
@@ -85,10 +87,10 @@ lceda-pro format validate "<path-to-project>/*.esch2" | Out-String
 lceda-pro format validate "<path-to-project>/*.epcb2" | Out-String
 
 # 2. 切换 4 层叠层并应用嘉立创 1oz 免费规则
-lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scripts/apply_4layer_jlc_rules.js" --args "{}" | Out-String
+lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scripts/apply_4layer_jlc_rules.js" --args '{"layers":4,"copperThicknessOz":1}' | Out-String
 
 # 3. 执行 Rip-up & Retry 确定性正交 A* 布线（禁用自动布线）
-lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scripts/route_ortho_astar.js" --args '{"boardWidth":1575,"boardHeight":1340}' | Out-String
+lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scripts/route_ortho_astar.js" --args '{"layers":4,"boardWidth":1575,"boardHeight":1340}' | Out-String
 
 # 4. DRC 分组坐标诊断与飞线导出
 lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scripts/drc_diagnose_and_fix.js" --args '{"rebuildPours":true}' | Out-String
@@ -99,6 +101,9 @@ lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scr
 # 6. 丝印整理与 2D/3D 审图导出
 lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scripts/silkscreen_tidy.js" --args '{"boardWidth":1575,"boardHeight":1340}' | Out-String
 lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scripts/capture_2d_3d.js" --args '{"include3D":true}' | Out-String
+
+# 7. 制造文件导出（独立审图和预检通过后；outputDir 必须位于项目目录内）
+lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scripts/export_fab_pack.js" --args '{"boardName":"Board1","outputDir":"C:/Users/<user>/Documents/LCEDA-Pro/projects/Board1/fab"}' | Out-String
 ```
 
 > 参数完整说明见 [skills/lceda-pcb-design/SKILL.md](skills/lceda-pcb-design/SKILL.md)。

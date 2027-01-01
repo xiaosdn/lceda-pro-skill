@@ -6,11 +6,10 @@
 
 | 厂商 | 宿主 / 客户端 | 模型名称与用途 | 测试插件版本 | Case 1 (555 4L) | Case 2 (ESP32-S3 2L) | Case 3 (故障注入) | 证据目录 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| **Google** | Google Antigravity | Gemini（本会话实测） | `v1.0.0` + `f83a380` 后的 `route_ortho_astar.js` | **0 DRC / 0 飞线 / 19/19 parity**（`5.05 s`，复审拦截 4 电气 Blocker） | **0 DRC / 0 飞线 / 28/28 parity**（`52×42 mm` 2L、`ANT_KEEPOUT`、`F1` PTC） | **5/5 故障精确检出 + 恢复 0/0** | `cases/case{1,2,3}/outputs/` |
-| **OpenAI** | Codex / GPT | GPT（用户实测复核与收口） | `v1.0.0`（commit `f83a380`） | _已做脚本语法校验，待跑实板_ | **28/28 全量网表 parity + 0 DRC 复检 + 正式复审 `PASS WITH WARNINGS`（`7.7/10`）** | _待在新增基线 `.eprj3` 上复跑_ | `cases/case2-xiaozhi-esp32s3-4layer/outputs/` |
-| Anthropic | Claude Code | _待实测_ | `v1.0.0` | 待测 | 待测 | 待测 | `benchmarks/anthropic/` |
+| **Google** | Google Antigravity | Gemini（已有运行记录） | `v1.0.0` / historical route revision `f83a380` | **0 DRC / 0 飞线 / 19/19 parity**（`5.05 s`；review found 4 electrical Blockers） | **0 DRC / 0 飞线 / 28/28 parity**（`52×42 mm` 2L） | **5/5 faults detected + recovery 0/0** | `cases/case1-555-breathing-led/outputs/`, `cases/case2-xiaozhi-esp32s3-4layer/outputs/`, `cases/case3-fault-injection-doctor/outputs/` |
+| **OpenAI** | Codex / GPT | GPT（已有 Case 2 复核记录） | `v1.0.0` (commit `f83a380`) | _not run on the board_ | **28/28 pin-net parity + 0 DRC + independent review `PASS WITH WARNINGS` (`7.7/10`)** | _not rerun on the committed baseline_ | `cases/case2-xiaozhi-esp32s3-4layer/outputs/` |
 
-> 说明：2026-12-31 前 OpenAI/GPT 曾因仓库缺少 Case 1/3 的本地 `.eprj3` 工程无法实跑；现已将 `cases/case1-555-breathing-led/project.eprj3` 与 `cases/case3-fault-injection-doctor/baseline.eprj3` 纳入仓库，GPT/Codex 与 Claude Code 均可在同一离线基线上完整复跑。
+> Case 2 的目录名保留历史 `4layer` 字样；该样例当前是 **2L**，见它自己的 README。Case 1/3 项目文件已归档，但这不代表 GPT 或 Claude Code 已在这些案例上完成实测。只给有可追溯记录的 provider 填结果；每次新跑应补 OS、精确模型/宿主版本与对应 Git commit。
 
 ## 单次实测归档格式
 

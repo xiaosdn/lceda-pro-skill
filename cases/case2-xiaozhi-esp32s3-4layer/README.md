@@ -35,7 +35,7 @@
 
 ```powershell
 # 1. 确定性正交 A* + 纯内存 Rip-up & Retry（2L 参数）
-lceda-pro invoke --session <session-id> --timeout 180000 --code-file "skills/lceda-pcb-design/scripts/route_ortho_astar.js" --args '{"boardWidth":2047,"boardHeight":1654,"viaHole":12,"viaDia":24,"defaultSignalWidth":5.0,"fineEscapeWidth":5.0,"planeNets":["GND"]}' | Out-String
+lceda-pro invoke --session <session-id> --timeout 180000 --code-file "skills/lceda-pcb-design/scripts/route_ortho_astar.js" --args '{"layers":2,"boardWidth":2047,"boardHeight":1654,"viaHole":12,"viaDia":24,"defaultSignalWidth":5.0,"fineEscapeWidth":5.0,"planeNets":["GND"]}' | Out-String
 
 # 2. 丝印整理与 DRC 复检
 lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scripts/silkscreen_tidy.js" --args '{"boardWidth":2047,"boardHeight":1654}' | Out-String

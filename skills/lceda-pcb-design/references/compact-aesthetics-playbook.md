@@ -21,6 +21,22 @@ Load this playbook whenever designing compact (`<= 50×50 mm`), dual-sided, Wi-F
 
 These are baseline profile values, not substitutes for load calculations or high-speed design. Derive power widths from current and thermal limits. Derive differential impedance from the selected stackup calculator. Keep pad-to-pad, track-to-hole, drill-to-copper, slot, and copper-to-edge clearances at their labeled rule-table defaults unless the fabrication rule explicitly permits a change. The `apply_4layer_jlc_rules.js` script changes only the Track-to-Track cell to the 0.09 mm floor.
 
+`apply_4layer_jlc_rules.js` also has an explicit 2L standard preset. Pass `layers: 2` or `layers: 4`; the script does not infer or silently force the stackup. The 2L preset is a starting point only and still needs current fabricator constraints and net-specific electrical sizing.
+
+### Unspecified Board Outline and Pre-Route Compactness Gate
+
+When the user has not specified an outline, estimate the first board-area target from the summed placed-component projection area (include package/courtyard bounds and note that dual-sided component areas are summed across both faces):
+
+| Architecture | Initial area target | Review if empty board area exceeds |
+| --- | ---: | ---: |
+| 4L dual-sided | `1.2–1.6 × A_comp` | 25% |
+| 4L single-sided | `1.6–2.0 × A_comp` | 25% |
+| 2L single-sided | `1.7–2.1 × A_comp` | 35% |
+
+Use a first-pass aspect ratio around `1.2:1–1.5:1`, then reserve real space for edge connectors, antenna keepout, controls, and mounting holes. `100 × 100 mm` is a fabrication limit, never a default target. These area ratios are planning estimates: enclosures, displays, thermal requirements, antenna clearance, and connector geometry take precedence.
+
+After placement and a save that refreshes the actual component bounds, derive `[minX,minY,maxX,maxY]` from placed courtyard/package geometry. Start with a `1.0–1.5 mm` edge allowance plus separately sized mounting-hole corners; draw/review the outline before routing. If the first compact outline produces unresolved ratlines or via congestion, expand by about `2 mm` per edge and retry at most two or three times, recording each attempt. Do not keep retrying without changing an evidenced constraint.
+
 ---
 
 ## 1. Compact Form-Factor & Dual-Sided "Micro-Storage" Playbook

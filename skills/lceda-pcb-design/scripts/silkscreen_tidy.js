@@ -1,117 +1,160 @@
-// Reusable JLCEDA Pro script: automate PCB silkscreen hygiene (Three-No Rule + functional labels).
-// Invoke via:
-//   lceda-pro invoke --session <id> --code-file "<path>/silkscreen_tidy.js" --args '{"boardWidth":1575,"boardHeight":1340,"hidePassiveRefdes":true}'
+// Reusable JLCEDA Pro script: clean refdes placement and add functional labels.
+// Board and keepout coordinates use the same units as the project (normally mil).
+// Invoke with boardBounds:[minX,minY,maxX,maxY] for offset/negative-origin boards.
 
 const cfg = (typeof __CLI__ !== 'undefined' && __CLI__ && __CLI__.args) || {};
 const W = typeof cfg.boardWidth === 'number' ? cfg.boardWidth : null;
 const H = typeof cfg.boardHeight === 'number' ? cfg.boardHeight : null;
+const rawBounds = Array.isArray(cfg.boardBounds) && cfg.boardBounds.length === 4
+  ? cfg.boardBounds
+  : (W != null && H != null ? [0, 0, W, H] : null);
+if (rawBounds && (!rawBounds.every(Number.isFinite) || rawBounds[2] <= rawBounds[0] || rawBounds[3] <= rawBounds[1])) {
+  throw new Error('args.boardBounds must be [minX,minY,maxX,maxY] with positive width and height.');
+}
+const BOUNDS = rawBounds;
 const MARGIN = typeof cfg.margin === 'number' ? cfg.margin : 25;
 const FONT_SIZE = typeof cfg.fontSize === 'number' ? cfg.fontSize : 28;
-const LINE_WIDTH = typeof cfg.lineWidth === 'number' ? cfg.lineWidth : 4.5;
+const LINE_WIDTH = typeof cfg.lineWidth === 'number' ? cfg.lineWidth : 6;
+const APPLY_STYLE = cfg.applyStyle === true;
 const HIDE_PASSIVES = cfg.hidePassiveRefdes !== false;
-const KEEPOUTS = Array.isArray(cfg.keepoutBoxes) ? cfg.keepoutBoxes : [];
+const RAW_KEEPOUTS = Array.isArray(cfg.keepoutBoxes) ? cfg.keepoutBoxes : [];
 const LABELS = Array.isArray(cfg.labels) ? cfg.labels : [];
+const warnings = [];
+
+if (!Number.isFinite(MARGIN) || MARGIN < 0 || !Number.isFinite(FONT_SIZE) || FONT_SIZE <= 0 || !Number.isFinite(LINE_WIDTH) || LINE_WIDTH <= 0) {
+  throw new Error('margin must be non-negative; fontSize and lineWidth must be positive finite numbers.');
+}
+if (BOUNDS && (BOUNDS[2] - BOUNDS[0] <= 2 * MARGIN || BOUNDS[3] - BOUNDS[1] <= 2 * MARGIN)) {
+  throw new Error('Board width and height must both exceed twice the requested edge margin.');
+}
 
 function normalizeRotation(rot) {
-  const r = ((Math.round(rot || 0) % 360) + 360) % 360;
-  // Max two readable orientations: 0 (L->R) or 90 (B->T)
+  const r = ((Math.round(Number(rot) || 0) % 360) + 360) % 360;
   if (r === 180) return 0;
   if (r === 270) return 90;
   if (r === 0 || r === 90) return r;
   return (r < 45 || r >= 315 || (r >= 135 && r < 225)) ? 0 : 90;
 }
+function normalizeRect(box, index) {
+  if (!Array.isArray(box) || box.length !== 4 || !box.every(Number.isFinite)) {
+    warnings.push({ stage: 'validateKeepout', index, error: 'Expected finite [x1,y1,x2,y2].' });
+    return null;
+  }
+  const rect = [Math.min(box[0], box[2]), Math.min(box[1], box[3]), Math.max(box[0], box[2]), Math.max(box[1], box[3])];
+  if (rect[0] === rect[2] || rect[1] === rect[3]) {
+    warnings.push({ stage: 'validateKeepout', index, error: 'Keepout has zero width or height.' });
+    return null;
+  }
+  return rect;
+}
+const KEEPOUTS = RAW_KEEPOUTS.map(normalizeRect).filter(Boolean);
 
-function insideBox(x, y, box) {
-  return x >= box[0] && x <= box[2] && y >= box[1] && y <= box[3];
+function insideBounds(x, y, halfW, halfH) {
+  if (!BOUNDS) return true;
+  return x - halfW >= BOUNDS[0] + MARGIN && x + halfW <= BOUNDS[2] - MARGIN &&
+    y - halfH >= BOUNDS[1] + MARGIN && y + halfH <= BOUNDS[3] - MARGIN;
+}
+function overlapsKeepout(x, y, halfW, halfH, box) {
+  return x + halfW >= box[0] && x - halfW <= box[2] && y + halfH >= box[1] && y - halfH <= box[3];
+}
+function textHalfSize(text, rotation) {
+  const width = Math.max(FONT_SIZE, String(text || '').length * FONT_SIZE * 0.65);
+  const height = FONT_SIZE * 0.9;
+  return rotation === 90 ? [height / 2, width / 2] : [width / 2, height / 2];
+}
+function nudgeOutsideKeepouts(x, y, text, rotation) {
+  let [halfW, halfH] = textHalfSize(text, rotation);
+  if (BOUNDS) {
+    x = Math.max(BOUNDS[0] + MARGIN + halfW, Math.min(BOUNDS[2] - MARGIN - halfW, x));
+    y = Math.max(BOUNDS[1] + MARGIN + halfH, Math.min(BOUNDS[3] - MARGIN - halfH, y));
+  }
+  for (let pass = 0; pass < KEEPOUTS.length + 1; pass++) {
+    const box = KEEPOUTS.find(candidate => overlapsKeepout(x, y, halfW, halfH, candidate));
+    if (!box) return { x, y, ok: insideBounds(x, y, halfW, halfH) };
+    const gap = 22;
+    const candidates = [
+      { x, y: box[1] - gap - halfH },
+      { x, y: box[3] + gap + halfH },
+      { x: box[0] - gap - halfW, y },
+      { x: box[2] + gap + halfW, y }
+    ].filter(p => insideBounds(p.x, p.y, halfW, halfH) && !KEEPOUTS.some(k => overlapsKeepout(p.x, p.y, halfW, halfH, k)));
+    if (!candidates.length) return { x, y, ok: false };
+    candidates.sort((a, b) => Math.abs(a.x - x) + Math.abs(a.y - y) - (Math.abs(b.x - x) + Math.abs(b.y - y)));
+    x = candidates[0].x;
+    y = candidates[0].y;
+  }
+  return { x, y, ok: !KEEPOUTS.some(k => overlapsKeepout(x, y, halfW, halfH, k)) && insideBounds(x, y, halfW, halfH) };
 }
 
 let modifiedAttrs = 0;
 let hiddenPassives = 0;
-let clampedCount = 0;
-
+let movedAttrs = 0;
 const attrs = await eda.pcb_PrimitiveAttribute.getAll();
-for (const a of (attrs || [])) {
-  const key = typeof a.getState_Key === 'function' ? a.getState_Key() : '';
-  const val = typeof a.getState_Value === 'function' ? String(a.getState_Value() || '') : '';
-  if (key !== 'Designator' && key !== 'Name') continue;
-
-  const id = a.getState_PrimitiveId();
-  const curRot = typeof a.getState_Rotation === 'function' ? a.getState_Rotation() : 0;
-  let x = typeof a.getState_X === 'function' ? a.getState_X() : 0;
-  let y = typeof a.getState_Y === 'function' ? a.getState_Y() : 0;
+for (const attr of (attrs || [])) {
+  const key = typeof attr.getState_Key === 'function' ? attr.getState_Key() : '';
+  if (key !== 'Designator') continue;
+  const value = typeof attr.getState_Value === 'function' ? String(attr.getState_Value() || '') : '';
+  const id = attr.getState_PrimitiveId();
+  const curRot = typeof attr.getState_Rotation === 'function' ? attr.getState_Rotation() : 0;
+  const x0 = typeof attr.getState_X === 'function' ? attr.getState_X() : 0;
+  const y0 = typeof attr.getState_Y === 'function' ? attr.getState_Y() : 0;
   const opts = {};
 
-  // Hide cramped R/C refdes on dense boards (keep U/J/USB/SPK/MK/SW/LED visible)
-  if (key === 'Designator' && HIDE_PASSIVES && /^(R|C)\d+$/i.test(val.trim())) {
-    opts.valueVisible = false;
-    hiddenPassives++;
-  } else if (key === 'Designator') {
-    opts.fontSize = FONT_SIZE;
-    opts.lineWidth = LINE_WIDTH;
+  if (HIDE_PASSIVES && /^(R|C)\d+$/i.test(value.trim())) {
+    const currentlyVisible = typeof attr.getState_ValueVisible === 'function' ? attr.getState_ValueVisible() : null;
+    if (currentlyVisible !== false) {
+      opts.valueVisible = false;
+      hiddenPassives++;
+    }
+  } else {
     const normRot = normalizeRotation(curRot);
     if (normRot !== curRot) opts.rotation = normRot;
-
-    // Clamp inside board outline
-    const ox = x, oy = y;
-    if (W != null) x = Math.max(MARGIN, Math.min(W - MARGIN, x));
-    if (H != null) y = Math.max(MARGIN, Math.min(H - MARGIN, y));
-
-    // Nudge out of explicit keepout boxes (slots, pads, antenna)
-    for (const box of KEEPOUTS) {
-      if (insideBox(x, y, box)) {
-        const dLeft = Math.abs(x - box[0]);
-        const dRight = Math.abs(box[2] - x);
-        const dBot = Math.abs(y - box[1]);
-        const dTop = Math.abs(box[3] - y);
-        const m = Math.min(dLeft, dRight, dBot, dTop);
-        if (m === dTop) y = box[3] + 22;
-        else if (m === dBot) y = box[1] - 22;
-        else if (m === dRight) x = box[2] + 22;
-        else x = box[0] - 22;
-      }
+    if (APPLY_STYLE) {
+      opts.fontSize = FONT_SIZE;
+      opts.lineWidth = LINE_WIDTH;
     }
-    if (W != null) x = Math.max(MARGIN, Math.min(W - MARGIN, x));
-    if (H != null) y = Math.max(MARGIN, Math.min(H - MARGIN, y));
-
-    if (x !== ox || y !== oy) {
-      opts.x = x;
-      opts.y = y;
-      clampedCount++;
+    const result = nudgeOutsideKeepouts(x0, y0, value, normRot);
+    if (!result.ok) {
+      warnings.push({ stage: 'placeRefdes', designator: value, error: 'Text bounds cannot fit outside keepouts within board margins.' });
+    } else if (result.x !== x0 || result.y !== y0) {
+      opts.x = result.x;
+      opts.y = result.y;
+      movedAttrs++;
     }
   }
 
-  if (Object.keys(opts).length > 0) {
+  if (Object.keys(opts).length) {
     await eda.pcb_PrimitiveAttribute.modify(id, opts);
     modifiedAttrs++;
   }
 }
 
-// Create requested functional silkscreen labels (Top Silkscreen layer = 3 by default)
 let createdLabels = 0;
-for (const lbl of LABELS) {
+const seenRequestedLabels = new Set();
+for (const label of LABELS) {
+  if (!label || typeof label.text !== 'string' || !label.text.trim() || !Number.isFinite(label.x) || !Number.isFinite(label.y)) {
+    warnings.push({ stage: 'createLabel', error: 'Each label needs non-empty text and finite x/y.' });
+    continue;
+  }
+  const layer = label.layer ?? 3;
+  const rotation = normalizeRotation(label.rotation ?? 0);
+  const key = `${layer}|${label.text}|${label.x}|${label.y}|${rotation}`;
+  if (seenRequestedLabels.has(key)) continue;
+  seenRequestedLabels.add(key);
   await eda.pcb_PrimitiveString.create(
-    lbl.layer || 3,
-    lbl.x,
-    lbl.y,
-    lbl.text,
-    lbl.fontFamily || 'default',
-    lbl.fontSize || FONT_SIZE,
-    lbl.lineWidth || LINE_WIDTH,
-    lbl.alignMode || 5, // CENTER
-    normalizeRotation(lbl.rotation || 0),
+    layer, label.x, label.y, label.text,
+    label.fontFamily ?? 'default',
+    label.fontSize ?? FONT_SIZE,
+    label.lineWidth ?? LINE_WIDTH,
+    label.alignMode ?? 5,
+    rotation,
     false,
     0,
-    lbl.layer === 4, // mirror on Bottom Silkscreen
+    layer === 4,
     false
   );
   createdLabels++;
 }
 
-await eda.pcb_Document.save();
-
-return {
-  modifiedAttrs,
-  hiddenPassives,
-  clampedCount,
-  createdLabels
-};
+if (modifiedAttrs || createdLabels) await eda.pcb_Document.save();
+return { modifiedAttrs, hiddenPassives, movedAttrs, createdLabels, saved: !!(modifiedAttrs || createdLabels), warnings, note: 'Requested functional labels are de-duplicated within this invocation; cross-run label replacement is not claimed without a verified primitive string lookup/delete API.' };

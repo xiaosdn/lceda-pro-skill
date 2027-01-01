@@ -3,7 +3,7 @@
   "displayName": "嘉立创 EDA 专业版 (JLCEDA Pro)",
   "version": "1.0.0",
   "logo": "assets/logo.jpg",
-  "description": "基于官方原生 MCP (stdio) 的嘉立创 EDA 专业版全栈 AI 硬件设计插件（v1.0.0）：内置 6 个可复用 JS 脚本（4L 规则、Rip-up & Retry 正交 A*、DRC 诊断、网表 parity、丝印整理、2D/3D 捕获）、黄金电路积木、基础库 BOM 模板与独立硬件审图 Agent。",
+  "description": "基于官方原生 MCP (stdio) 的嘉立创 EDA 专业版全栈 AI 硬件设计插件（v1.0.0）：内置 7 个可复用 JS 脚本（2L/4L 规则、Rip-up & Retry 正交 A*、DRC 诊断、网表 parity、丝印整理、2D/3D 捕获、制造文件导出）、黄金电路积木、基础库 BOM 模板与独立硬件审图 Agent。",
   "suggestedPrompts": [
     "使用内置 scripts/ 引擎按实际密度、手焊/贴装方式与成本选择 2L 或 4L，为 ESP32-S3 工程完成确定性布线和 DRC 检查",
     "检查嘉立创 EDA 连接状态并运行 DRC/ratline 诊断、原理图/PCB 网表校验、eprj3 深度体检与硬件审图",

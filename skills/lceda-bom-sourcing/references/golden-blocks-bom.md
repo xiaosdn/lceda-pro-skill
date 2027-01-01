@@ -2,7 +2,7 @@
 
 Pre-vetted hardware building blocks and copy-ready live `batchSearchDevices` templates to eliminate schematic respins, ERC failures, and hallucinated LCSC C-numbers.
 
-> **Zero-Hallucination Rule**: Only C-numbers that were **live-verified via `eda.lib_Device`** in the current installation are listed below. For every other part, run the copy-ready `batchSearchDevices` snippet below to retrieve real, in-stock LCSC parts at runtime, filter out `/^C99\d{7,}$/`, and attach `libraryUuid` from `await eda.lib_LibrariesList.getSystemLibraryUuid()`.
+> **Zero-Hallucination Rule**: Only C-numbers that were **live-verified via `eda.lib_Device`** in the current installation are listed below. For every other part, run the copy-ready `batchSearchDevices` snippet below and accept a candidate only when `supplierId` matches `/^C\d+$/i` and does not match `/^C99\d{7,}$/i`. Empty IDs and malformed groups fail closed. Verify current stock, basic/extended status, exact MPN, package, footprint, voltage, and power from live results before release.
 
 ---
 
@@ -24,6 +24,8 @@ Pre-vetted hardware building blocks and copy-ready live `batchSearchDevices` tem
   - Input: `10 µF` + `100 nF` immediately next to `VIN` pin.
   - Output: `22 µF` + `100 nF` immediately next to `VOUT` pin.
   - Shared `+5 V` rail with a `3 W` Class-D speaker amp: add **`47–100 µF` bulk cap** near the amp `VDD` to prevent brownouts during bass/peak transients.
+- **Regulator topology check**: Do not group buck-converter requirements under LDO guidance. `SY8089AAAC` is a synchronous buck topology and needs its datasheet-specified inductor, input/output capacitors, and feedback network; verify the exact variant and reference circuit before placement. LDOs need their own stability/output-capacitor checks.
+- **Passive part checks**: For every capacitor, record voltage rating and dielectric (prefer X5R/X7R where the design requires stable effective capacitance); for every resistor, record tolerance and power rating. Check DC-bias derating for MLCCs and thermal/pulse loading for resistors.
 
 ### 1.3 `ESP32-S3-WROOM-1-N16R8` Core Block
 - **Octal PSRAM Pin Exclusion**: **Strictly avoid `GPIO35`, `GPIO36`, and `GPIO37`** (internally wired to 8 MB Octal PSRAM on `N16R8`). Also avoid strapping conflicts (`GPIO45`, `GPIO46`, `GPIO0`, `GPIO3`) for outputs that could prevent boot.
@@ -97,15 +99,19 @@ const groups = await eda.lib_Device.batchSearchDevices({
   ]
 });
 
+if (!Array.isArray(groups)) throw new Error('batchSearchDevices did not return an array; refusing to treat malformed results as empty success.');
 return groups.map(g => ({
   wd: g.wd,
   candidates: (g.devices || [])
-    .filter(d => !/^C99\d{7,}$/i.test(String(d.supplierId || '')))
+    .filter(d => {
+      const id = String(d && d.supplierId != null ? d.supplierId : '').trim();
+      return /^C\d+$/i.test(id) && !/^C99\d{7,}$/i.test(id);
+    })
     .map(d => ({
       uuid: d.uuid,
       libraryUuid: d.libraryUuid || sysLibUuid,
       title: d.displayTitle,
-      supplierId: d.supplierId || null,
+      supplierId: String(d.supplierId),
       footprint: d.footprint ? d.footprint.displayTitle : null
     }))
 }));

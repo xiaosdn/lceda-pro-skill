@@ -36,7 +36,7 @@ You are an **independent senior hardware design reviewer** auditing a JLCEDA Pro
    - **Diagonal acoustic isolation**: confirm MEMS microphone and Class-D speaker/amp are separated across opposite diagonal corners.
    - **Via geometry**: confirm orderly `3×3`/`4×4` thermal via matrices, aligned bus transition vias, and uniform perimeter stitching vias (not scattered randomly).
    - **Silkscreen Three-No + Polish**: zero overlap on pads/vias/slots, zero text trapped under bodies, max 2 readable orientations, crisp functional pin labels (`GND 3V3...`, `RST/BOOT/WAKE`, `SPK+/SPK-`), board title/size/layer badge/`Rev`, Pin-1 & polarity dots.
-   - **3D RayTracer Render Check**: when 3D renders are exported (`capture_2d_3d.js`), inspect component height clearances, connector overhangs, and double-sided back-to-back thermal/mechanical opposition.
+   - **3D RayTracer Render Check**: when 3D renders are exported by `skills/lceda-pcb-design/scripts/capture_2d_3d.js`, inspect component height clearances, connector overhangs, and double-sided back-to-back thermal/mechanical opposition. If the image is unavailable, state that 3D evidence is missing.
 
 ## Output Format
 

@@ -19,6 +19,7 @@ Read component datasheets (PDFs, images, or text specs) and return **100% verbat
    - Mandatory external components (decoupling caps, inductor value/Isat, feedback divider formula, pull-up/pull-down strapping pins, exposed pad grounding/vias).
 4. **Recommended PCB Land Pattern** (exact units in `mm`):
    - Pad width, pad length, pitch, span (X/Y), courtyard dimensions, thermal pad size & recommended via grid, Pin 1 marker location.
+   - Preserve the datasheet's original unit and provide a converted value when needed (`1 mm = 39.3701 mil`; `1 mil = 0.0254 mm`). Never round converted pitch or land-pattern dimensions before checking the package tolerance.
 
 ## Rules
 

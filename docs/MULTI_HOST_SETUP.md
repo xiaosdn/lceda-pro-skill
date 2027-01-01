@@ -48,10 +48,6 @@ Windows 指定绝对路径时设置 `command = "D:/lceda-pro/lceda-pro.exe"`，�
 ## 通用脚本校验（无需启动桌面客户端）
 
 ```powershell
-# 校验 6 个内置 JS 脚本语法（scripts/*.js 为 lceda-pro invoke 的 async 函数体，需按 AsyncFunction 校验）
-node -e "const fs=require('fs'),p=require('path'),d='skills/lceda-pcb-design/scripts',AF=Object.getPrototypeOf(async function(){}).constructor;for(const f of fs.readdirSync(d).filter(x=>x.endsWith('.js'))){new AF('eda','args',fs.readFileSync(p.join(d,f),'utf8'));console.log('OK',f)}"
-
-# 校验 JSON 清单
-Get-Content plugin.json -Raw -Encoding UTF8 | ConvertFrom-Json | Out-Null
-Get-Content mcp_config.json -Raw -Encoding UTF8 | ConvertFrom-Json | Out-Null
+# 校验 JSON、所有 EDA async 函数体、Skill frontmatter 和相对 Markdown 链接
+node scripts/validate_repo.mjs
 ```
