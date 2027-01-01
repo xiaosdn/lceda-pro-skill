@@ -117,7 +117,7 @@ lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scr
 | 编号 | 立项核心目标 | 当前状态 | 关键证据 / 缺口 |
 | --- | --- | --- | --- |
 | G1 | 硬编码 `JLC04161H` 4 层免费打样规则实现双面紧凑布局 | **已达成（4L 实板闭环）** | Case 1 Rev 1.1 在 **4L `JLC04161H`（`30×20 mm`、`8/18 mil` 免费过孔、4 层铺铜）** 达成 `0 DRC / 0 ratlines` 并导出 Gerber/BOM/CPL/STEP |
-| G2 | 禁用自动布线，确定性正交 A\* + Rip-up & Retry 实现 0 飞线 0 DRC | **已达成（4L + 2L 双实测 0/0）** | Case 1 Rev 1.1（4L `30×20 mm`）：`4.00 s`、`28/28`、`0/0`；Case 2（2L `52×42 mm`）：`57/57`、`43/43 GND`、`0/0` |
+| G2 | 禁用自动布线，确定性正交 A\* + Rip-up & Retry 实现真实多层布线及 0 飞线 0 DRC | **2L 已实测；新 4L 多层路由器已实现，实板复测待办** | Case 2（2L `52×42 mm`）：`57/57`、`43/43 GND`、`0/0`。Case 1 旧版记录的 `4L / 28/28 / 0/0` 早于内层信号路由升级，不作为真实四层走线证据。 |
 | G3 | 真实 LCSC 基础/优选库料号校验与规格书建库，防伪 C 号 | **已达成（拦截 + 实单 BOM）** | Case 1 Rev 1.1 20 颗均为真实 C 号；Case 3 注入 `C9900012345` 后精准标红拦截 |
 | G4 | 独立 `hardware-reviewer` 预投板审计 + 2D/3D 评分门禁 + 多模型实测 | **基本达成（双案例 0 Blocker）** | Case 1 Rev 1.1（0 Blocker / `8.3/10` + Gerber/BOM/CPL/STEP）与 Case 2（0 Blocker / `7.7/10`）均已通过；Gemini + GPT 已实测（Claude Code 待补） |
 
@@ -129,13 +129,13 @@ lceda-pro invoke --session <session-id> --code-file "skills/lceda-pcb-design/scr
 
 | 案例 | 类型 | 说明 | 当前状态 |
 | --- | --- | --- | --- |
-| [case1-555-breathing-led](cases/case1-555-breathing-led/README.md) | 正常 · 基础（4L） | 锂电供电 Type-C 充电 555 呼吸灯板（Rev 1.1、`project.eprj3`、**4L `JLC04161H` `30.0×20.0 mm`**） | **20 颗、`28/28`、`0/0`、`20/20 parity`（`4.00 s`）；复审 `PASS WITH WARNINGS`（0 Blocker、`8.3/10`）+ 完整 Gerber/BOM/CPL/STEP** |
+| [case1-555-breathing-led](cases/case1-555-breathing-led/README.md) | 正常 · 基础（4L） | 锂电供电 Type-C 充电 555 呼吸灯板（Rev 1.1、`project.eprj3`、**4L `JLC04161H` `30.0×20.0 mm`**） | **电气/制板旧证据已归档；需用新路由器重布并确认 Inner1/Inner2 有信号线，再更新 DRC、审图和制造包。** |
 | [case2-xiaozhi-esp32s3-4layer](cases/case2-xiaozhi-esp32s3-4layer/README.md) | 正常 · 复杂实战（2L） | 小智 ESP32-S3 AI 语音助手（2L `52.0×42.0 mm / 2047×1654 mil` 单面贴装） | **28 颗、`57/57`、`0/0`、`28/28 parity`；正式复审 `PASS WITH WARNINGS`（0 Blocker、`7.7/10`）** |
 | [case3-fault-injection-doctor](cases/case3-fault-injection-doctor/README.md) | 异常 · 自愈验证 | 基于 `baseline.eprj3` 注入 5 类故障（飞线/间距违规/伪 C 号/网表错配/缺去耦电容）并复检 | **已完成：5/5 精确检出，恢复后 `0 DRC / 0 飞线 / 19/19 parity` 通过** |
 
 ### PCB 图片预览
 
-下图是 **Case 1 Rev 1.1（`30.0 × 20.0 mm` 4 层 `JLC04161H`，0 DRC / 0 Blocker / `8.3/10`）** 实测 2D 渲染图：
+下图是 **Case 1 Rev 1.1（`30.0 × 20.0 mm` 4 层 `JLC04161H`）** 的历史 2D 渲染图。它不证明 Inner1/Inner2 存在信号走线；新多层路由结果待实板复测：
 
 ![Case 1 Rev 1.1 30x20mm 4L PCB 2D 渲染图](cases/case1-555-breathing-led/outputs/pcb_2d.png)
 

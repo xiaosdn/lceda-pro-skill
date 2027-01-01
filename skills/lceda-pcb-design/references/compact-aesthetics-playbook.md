@@ -120,7 +120,7 @@ Beauty in PCB design is engineering discipline made visible. Verify every item b
 
 1. **Staggered Fine-Pitch Escape Fanout (`4.0 mil`)**: For `0.5 mm` pitch `USB-C` and `QFN` pads, emit staggered straight-out escape stubs (`24–46 mil`, alternating lengths per pin index) at `4.0 mil` width *before* pathfinding so neighboring pins never wall each other in.
 2. **Strict Obstacle-Respecting Orthogonal A***:
-   - Fine grid (`5–6 mil`), 2 signal layers (`Top=H` cost `1.0/1.35`, `Bottom=V` cost `1.0/1.35`).
+   - Fine grid (`5–6 mil`). In 2L mode the search layers are `Top` and `Bottom`; in 4L mode it searches `Top`, `Inner1`, `Inner2`, and `Bottom`, with through-via transitions and layer-aware occupancy/clearance. All four copper layers must be activated before routing. Each signal pair is assigned to traverse one inner layer; assignments alternate between Inner1 and Inner2 (a lone pair must traverse both). Review per-layer track counts after routing; the clean gate fails if either inner layer has no signal tracks.
    - Dedicated `viaBlock` exclusion map around all TH pads, mounting slots, acoustic holes, RF keepout, and placed vias (`>= 26–34 mil` center-to-center guard).
    - Real footprint-aware pad half-extents (`hw`, `hh`).
    - **Permanently lock unused `__NONET__` pads as `-1` obstacles**—never allow a track to graze an unconnected IC pin.

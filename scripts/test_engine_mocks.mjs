@@ -22,7 +22,7 @@ function makeRules() {
 function ruleEda(config) {
   return {
     pcb_Drc: { getCurrentRuleConfiguration: async () => ({ config, name: 'mock' }), overwriteCurrentRuleConfiguration: async () => true },
-    pcb_Layer: { setTheNumberOfCopperLayers: async layers => layers },
+    pcb_Layer: { setTheNumberOfCopperLayers: async () => true },
     pcb_Document: { save: async () => true }
   };
 }

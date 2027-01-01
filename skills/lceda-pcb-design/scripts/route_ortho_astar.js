@@ -3,15 +3,24 @@
 // Features:
 //  - Real pad geometry via getState_Pad() (RECT/OVAL/ELLIPSE with rotation & mixed mm/mil TH pad guard, POLYGON world coords)
 //  - TH pad bbox unioned with holeBox inflated by +10 mil annular ring
+//  - 2L searches Top/Bottom; 4L searches Top/Inner1/Inner2/Bottom and assigns every signal pair an inner-layer routing obligation
 //  - 3-stage pure in-memory routing: (A) priorityNets critical corridors -> (B) planeNets (GND/+3V3) fanout vias & bridges -> (C) remaining signals with Rip-up & Retry
 //  - Single canvas commit after convergence (zero ghost traces!), safe copper pours (ANTENNA_KEEPOUT notched out), and full DRC diagnostics
 //
 // Invoke via:
-//   lceda-pro invoke --session <id> --timeout 180000 --code-file "<path>/route_ortho_astar.js" --args '{"boardWidth":1575,"boardHeight":1340}'
+//   lceda-pro invoke --session <id> --timeout 180000 --code-file "<path>/route_ortho_astar.js" --args '{"layers":4,"boardWidth":1575,"boardHeight":1340}'
 
 const cfg = (typeof __CLI__ !== 'undefined' && __CLI__ && __CLI__.args) || (typeof globalThis !== 'undefined' && globalThis.__CLI__ && globalThis.__CLI__.args) || {};
 const COPPER_LAYERS = Number(cfg.layers);
-if (COPPER_LAYERS !== 2 && COPPER_LAYERS !== 4) throw new Error('args.layers must explicitly be 2 or 4. This router uses Top/Bottom signal layers for both profiles; 4L inner layers are reference pours only.');
+if (COPPER_LAYERS !== 2 && COPPER_LAYERS !== 4) throw new Error('args.layers must explicitly be 2 or 4.');
+const ACTIVE_LAYER_IDS = COPPER_LAYERS === 4 ? [1, 15, 16, 2] : [1, 2];
+const LAYER_COUNT = ACTIVE_LAYER_IDS.length;
+const layerIndex = new Map(ACTIVE_LAYER_IDS.map((id, index) => [id, index]));
+const layerId = index => ACTIVE_LAYER_IDS[index];
+const padLayerIndices = layer => layer === 12 ? ACTIVE_LAYER_IDS.map((_, index) => index) : (layerIndex.has(layer) ? [layerIndex.get(layer)] : []);
+if (!eda.pcb_Layer || typeof eda.pcb_Layer.setTheNumberOfCopperLayers !== 'function') throw new Error('Cannot activate/verify the requested copper stack: pcb_Layer.setTheNumberOfCopperLayers is unavailable.');
+const layerActivation = await eda.pcb_Layer.setTheNumberOfCopperLayers(COPPER_LAYERS);
+if (layerActivation !== true) throw new Error(`JLCEDA Pro did not confirm activation of the ${COPPER_LAYERS}-layer stack; refusing to route.`);
 const W = typeof cfg.boardWidth === 'number' ? cfg.boardWidth : 1575;
 const H = typeof cfg.boardHeight === 'number' ? cfg.boardHeight : 1340;
 const GRID = typeof cfg.grid === 'number' ? cfg.grid : 5;
@@ -203,9 +212,9 @@ const netToId = {};
 netNames.forEach((n, i) => { netToId[n] = i + 1; });
 
 // Pure in-memory occupancy grids (verified Pass 4 Safe Spacing: 0 formulas)
-const occNet = [new Int32Array(GX * GY), new Int32Array(GX * GY)];
-const occOwner = [new Int32Array(GX * GY), new Int32Array(GX * GY)];
-const padOcc = [new Int32Array(GX * GY), new Int32Array(GX * GY)];
+const occNet = Array.from({ length: LAYER_COUNT }, () => new Int32Array(GX * GY));
+const occOwner = Array.from({ length: LAYER_COUNT }, () => new Int32Array(GX * GY));
+const padOcc = Array.from({ length: LAYER_COUNT }, () => new Int32Array(GX * GY));
 const staticViaBlock = new Uint8Array(GX * GY);
 const dynViaBlock = new Int32Array(GX * GY);
 
@@ -298,20 +307,20 @@ function markSegFixed(lIdx, x1, y1, x2, y2, halfClr, nid) {
 
 // 3. Static keepouts: board edges, RF antenna, mechanical slots
 const edgeM = 18;
-markRect(occNet, 0, 0, 0, W, edgeM, -1); markRect(occNet, 1, 0, 0, W, edgeM, -1);
-markRect(occNet, 0, 0, H - edgeM, W, H, -1); markRect(occNet, 1, 0, H - edgeM, W, H, -1);
-markRect(occNet, 0, 0, 0, edgeM, H, -1); markRect(occNet, 1, 0, 0, edgeM, H, -1);
-markRect(occNet, 0, W - edgeM, 0, W, H, -1); markRect(occNet, 1, W - edgeM, 0, W, H, -1);
+for (let l = 0; l < LAYER_COUNT; l++) {
+  markRect(occNet, l, 0, 0, W, edgeM, -1);
+  markRect(occNet, l, 0, H - edgeM, W, H, -1);
+  markRect(occNet, l, 0, 0, edgeM, H, -1);
+  markRect(occNet, l, W - edgeM, 0, W, H, -1);
+}
 
 if (ANTENNA_KEEPOUT) {
   const [x1, y1, x2, y2] = ANTENNA_KEEPOUT;
-  markRect(occNet, 0, x1, y1, x2, y2, -1);
-  markRect(occNet, 1, x1, y1, x2, y2, -1);
+  for (let l = 0; l < LAYER_COUNT; l++) markRect(occNet, l, x1, y1, x2, y2, -1);
   markViaRect(staticViaBlock, x1 - 12, y1 - 12, x2 + 12, y2 + 12, 1);
 }
 for (const [x1, y1, x2, y2] of SLOT_KEEPOUTS) {
-  markRect(occNet, 0, x1, y1, x2, y2, -1);
-  markRect(occNet, 1, x1, y1, x2, y2, -1);
+  for (let l = 0; l < LAYER_COUNT; l++) markRect(occNet, l, x1, y1, x2, y2, -1);
   markViaRect(staticViaBlock, x1 - 18, y1 - 18, x2 + 18, y2 + 18, 1);
 }
 
@@ -327,19 +336,13 @@ const viaCheckR2 = viaCheckR * viaCheckR + 1;
 for (const p of pads) {
   const val = p.net === '__NONET__' ? -1 : netToId[p.net];
   const halo = p.fbox ? finePadHalo : padHalo;
-  if (p.layer === 1 || p.layer === 12) {
-    markPadRect(padOcc, 0, p.x1 - halo, p.y1 - halo, p.x2 + halo, p.y2 + halo, val);
-  }
-  if (p.layer === 2 || p.layer === 12) {
-    markPadRect(padOcc, 1, p.x1 - halo, p.y1 - halo, p.x2 + halo, p.y2 + halo, val);
-  }
+  for (const l of padLayerIndices(p.layer)) markPadRect(padOcc, l, p.x1 - halo, p.y1 - halo, p.x2 + halo, p.y2 + halo, val);
   markViaRect(staticViaBlock, p.x1 - viaEdgeHalo, p.y1 - viaEdgeHalo, p.x2 + viaEdgeHalo, p.y2 + viaEdgeHalo, 1);
   if (p.holeBox) {
     const hh = VIA_DIA / 2 + 8.5;
     markViaRect(staticViaBlock, p.holeBox.x1 - hh, p.holeBox.y1 - hh, p.holeBox.x2 + hh, p.holeBox.y2 + hh, 1);
     const hVal = p.net === '__NONET__' ? -1 : netToId[p.net];
-    markPadRect(padOcc, 0, p.holeBox.x1 - 8, p.holeBox.y1 - 8, p.holeBox.x2 + 8, p.holeBox.y2 + 8, hVal);
-    markPadRect(padOcc, 1, p.holeBox.x1 - 8, p.holeBox.y1 - 8, p.holeBox.x2 + 8, p.holeBox.y2 + 8, hVal);
+    for (let l = 0; l < LAYER_COUNT; l++) markPadRect(padOcc, l, p.holeBox.x1 - 8, p.holeBox.y1 - 8, p.holeBox.x2 + 8, p.holeBox.y2 + 8, hVal);
   }
 }
 
@@ -349,7 +352,7 @@ for (const p of pads) {
   if ((p.ex !== p.x || p.ey !== p.y) && p.net !== '__NONET__' && (!PLANE_NET_SET.has(p.net) || (p.fbox && p.fbox.includePlaneNets))) {
     fixedLines.push({ net: p.net, layer: p.layer, x1: p.x, y1: p.y, x2: p.ex, y2: p.ey, w: FINE_ESCAPE_WIDTH });
     escapeCount++;
-    const lIdx = p.layer === 2 ? 1 : 0;
+    const lIdx = layerIndex.get(p.layer) ?? 0;
     const nid = netToId[p.net];
     const ec = Math.ceil(FINE_ESCAPE_WIDTH / 2 + TRACK_CLEARANCE + baseTrackHalf) + 1;
     markSegFixed(lIdx, p.x, p.y, p.ex, p.ey, ec, nid);
@@ -399,7 +402,7 @@ function viaFree(gx, gy, nid) {
   for (let dy = -viaCheckR; dy <= viaCheckR; dy++) {
     for (let dx = -viaCheckR; dx <= viaCheckR; dx++) {
       if (dx * dx + dy * dy > viaCheckR2) continue;
-      if (!cellFree(0, gx + dx, gy + dy, nid) || !cellFree(1, gx + dx, gy + dy, nid)) return false;
+      for (let l = 0; l < LAYER_COUNT; l++) if (!cellFree(l, gx + dx, gy + dy, nid)) return false;
     }
   }
   return true;
@@ -473,26 +476,28 @@ function buildMiteredRuns(pA, pB, path) {
     }
     mitered.push(pts[pts.length - 1]);
 
-    const layerId = run.l === 0 ? 1 : 2;
+    const outputLayerId = layerId(run.l);
     for (let i = 0; i < mitered.length - 1; i++) {
       const a = mitered[i], b = mitered[i + 1];
       if (Math.hypot(b[0] - a[0], b[1] - a[1]) >= 0.5) {
-        segs.push({ layer: layerId, x1: a[0], y1: a[1], x2: b[0], y2: b[1] });
+        segs.push({ layer: outputLayerId, x1: a[0], y1: a[1], x2: b[0], y2: b[1] });
       }
     }
   }
   return { segs, vias };
 }
 
-function astarRoute(pA, pB, nid, probe, allowExtraWidth) {
-  const N = GX * GY * 2;
+function astarRoute(pA, pB, nid, probe, allowExtraWidth, requiredInnerMask = 0) {
+  const maskStates = requiredInnerMask ? 4 : 1;
+  const N = GX * GY * LAYER_COUNT * maskStates;
   const gScore = new Float32Array(N); gScore.fill(1e9);
   const parent = new Int32Array(N); parent.fill(-1);
   const closed = new Uint8Array(N);
   const heap = new MinHeap();
 
-  const startLayers = pA.layer === 12 ? [0, 1] : [pA.layer === 2 ? 1 : 0];
-  const endLayers = new Set(pB.layer === 12 ? [0, 1] : [pB.layer === 2 ? 1 : 0]);
+  const startLayers = padLayerIndices(pA.layer);
+  const endLayers = new Set(padLayerIndices(pB.layer));
+  if (!startLayers.length || !endLayers.size) return null;
   const sgx = Math.max(4, Math.min(GX - 5, pA.gx));
   const sgy = Math.max(4, Math.min(GY - 5, pA.gy));
   const egx = Math.max(4, Math.min(GX - 5, pB.gx));
@@ -510,16 +515,19 @@ function astarRoute(pA, pB, nid, probe, allowExtraWidth) {
     iters++;
     const cur = heap.pop(); const idx = cur.idx;
     if (closed[idx]) continue; closed[idx] = 1;
-    const lIdx = idx >= GX * GY ? 1 : 0;
-    const rem = idx - lIdx * GX * GY;
+    const state = Math.floor(idx / (GX * GY));
+    const usedMask = maskStates === 1 ? 0 : Math.floor(state / LAYER_COUNT);
+    const lIdx = state % LAYER_COUNT;
+    const rem = idx % (GX * GY);
     const gy = Math.floor(rem / GX); const gx = rem - gy * GX;
-    if (gx === egx && gy === egy && endLayers.has(lIdx)) { foundIdx = idx; break; }
+    if (gx === egx && gy === egy && endLayers.has(lIdx) && (usedMask & requiredInnerMask) === requiredInnerMask) { foundIdx = idx; break; }
 
     const cg = gScore[idx];
     for (const [dx, dy] of dirs) {
       const nx = gx + dx, ny = gy + dy;
       if (nx < 4 || nx >= GX - 4 || ny < 4 || ny >= GY - 4) continue;
-      const nIdx = (lIdx * GY + ny) * GX + nx;
+      const nextMask = maskStates === 1 ? 0 : (usedMask | (lIdx === 1 ? 1 : (lIdx === 2 ? 2 : 0)));
+      const nIdx = ((nextMask * LAYER_COUNT + lIdx) * GY + ny) * GX + nx;
       if (closed[nIdx]) continue;
       const flat = ny * GX + nx;
 
@@ -549,22 +557,24 @@ function astarRoute(pA, pB, nid, probe, allowExtraWidth) {
           if ((pv !== 0 && pv !== nid) || (ov === -1)) continue;
         }
       }
-      const stepCost = (lIdx === 0 ? (dx !== 0 ? 1.0 : 1.35) : (dy !== 0 ? 1.0 : 1.35)) + extra;
+      const horizontalPreferred = lIdx % 2 === 0;
+      const stepCost = (horizontalPreferred ? (dx !== 0 ? 1.0 : 1.35) : (dy !== 0 ? 1.0 : 1.35)) + extra;
       const ng = cg + stepCost;
       if (ng < gScore[nIdx]) {
         gScore[nIdx] = ng; parent[nIdx] = idx;
         heap.push({ idx: nIdx, f: ng + Math.abs(egx - nx) + Math.abs(egy - ny) });
       }
     }
-    const nl = 1 - lIdx;
-    const vIdx = (nl * GY + gy) * GX + gx;
-    if (!closed[vIdx] && !staticViaBlock[gy * GX + gx]) {
+    if (!staticViaBlock[gy * GX + gx]) {
       const canVia = probe
-        ? (padOcc[0][gy * GX + gx] === 0 || padOcc[0][gy * GX + gx] === nid) && (padOcc[1][gy * GX + gx] === 0 || padOcc[1][gy * GX + gx] === nid)
+        ? Array.from({ length: LAYER_COUNT }, (_, l) => padOcc[l][gy * GX + gx] === 0 || padOcc[l][gy * GX + gx] === nid).every(Boolean)
         : viaFree(gx, gy, nid);
-      if (canVia) {
+      if (canVia) for (let nl = 0; nl < LAYER_COUNT; nl++) {
+        if (nl === lIdx) continue;
+        const vIdx = ((usedMask * LAYER_COUNT + nl) * GY + gy) * GX + gx;
+        if (closed[vIdx]) continue;
         const extra = (probe && dynViaBlock[gy * GX + gx] > 0) ? 55.0 : 0;
-        const ng = cg + 14.0 + extra;
+        const ng = cg + 14.0 + 4.0 * Math.abs(nl - lIdx) + extra;
         if (ng < gScore[vIdx]) {
           gScore[vIdx] = ng; parent[vIdx] = idx;
           heap.push({ idx: vIdx, f: ng + Math.abs(egx - gx) + Math.abs(egy - gy) });
@@ -577,8 +587,9 @@ function astarRoute(pA, pB, nid, probe, allowExtraWidth) {
   const path = [];
   let cur = foundIdx;
   while (cur !== -1) {
-    const lIdx = cur >= GX * GY ? 1 : 0;
-    const rem = cur - lIdx * GX * GY;
+    const state = Math.floor(cur / (GX * GY));
+    const lIdx = state % LAYER_COUNT;
+    const rem = cur % (GX * GY);
     const gy = Math.floor(rem / GX); const gx = rem - gy * GX;
     path.push({ l: lIdx, gx, gy }); cur = parent[cur];
   }
@@ -592,8 +603,7 @@ const tcFixed = Math.ceil(DEFAULT_SIGNAL_WIDTH / 2 + TRACK_CLEARANCE + baseTrack
 function commitFixedVia(net, nid, vx, vy) {
   if (hasNearbyVia(vx, vy, viaMinCenter)) return false;
   fixedVias.push({ net, x: vx, y: vy });
-  markRect(occNet, 0, vx - vcFixed, vy - vcFixed, vx + vcFixed, vy + vcFixed, nid);
-  markRect(occNet, 1, vx - vcFixed, vy - vcFixed, vx + vcFixed, vy + vcFixed, nid);
+  for (let l = 0; l < LAYER_COUNT; l++) markRect(occNet, l, vx - vcFixed, vy - vcFixed, vx + vcFixed, vy + vcFixed, nid);
   markViaRect(staticViaBlock, vx - viaMinCenter, vy - viaMinCenter, vx + viaMinCenter, vy + viaMinCenter, 1);
   return true;
 }
@@ -605,9 +615,10 @@ function commitPairInMemory(pair, path) {
   const trackClr = Math.ceil(width / 2 + TRACK_CLEARANCE + baseTrackHalf) + 1;
 
   for (const v of vias) {
-    markOwnerRect(0, v.x - vcFixed, v.y - vcFixed, v.x + vcFixed, v.y + vcFixed, nid, pairId);
-    markOwnerRect(1, v.x - vcFixed, v.y - vcFixed, v.x + vcFixed, v.y + vcFixed, nid, pairId);
-    cells.push([0, v.x - vcFixed, v.y - vcFixed, v.x + vcFixed, v.y + vcFixed], [1, v.x - vcFixed, v.y - vcFixed, v.x + vcFixed, v.y + vcFixed]);
+    for (let l = 0; l < LAYER_COUNT; l++) {
+      markOwnerRect(l, v.x - vcFixed, v.y - vcFixed, v.x + vcFixed, v.y + vcFixed, nid, pairId);
+      cells.push([l, v.x - vcFixed, v.y - vcFixed, v.x + vcFixed, v.y + vcFixed]);
+    }
     markViaRect(dynViaBlock, v.x - viaMinCenter, v.y - viaMinCenter, v.x + viaMinCenter, v.y + viaMinCenter, pairId);
     viaBoxes.push([v.x - viaMinCenter, v.y - viaMinCenter, v.x + viaMinCenter, v.y + viaMinCenter]);
   }
@@ -620,7 +631,7 @@ function commitPairInMemory(pair, path) {
     );
     const w = nearFine ? Math.min(width, FINE_ESCAPE_WIDTH) : width;
     lines.push({ net, layer: s.layer, x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2, w });
-    const lIdx = s.layer === 2 ? 1 : 0;
+    const lIdx = layerIndex.get(s.layer);
     const dist = Math.hypot(s.x2 - s.x1, s.y2 - s.y1);
     const steps = Math.max(2, Math.ceil(dist / 5));
     for (let i = 0; i <= steps; i++) {
@@ -642,7 +653,7 @@ function ripupPairInMemory(pairId) {
 }
 
 function rebuildDynamicOcc() {
-  for (let l = 0; l < 2; l++) {
+  for (let l = 0; l < LAYER_COUNT; l++) {
     const netArr = occNet[l];
     const ownArr = occOwner[l];
     for (let i = 0; i < ownArr.length; i++) {
@@ -681,14 +692,14 @@ function runRipupLoop(pairsToRoute, maxRounds) {
         break;
       }
       const needExtra = pair.width >= 7;
-      const path = astarRoute(pair.pA, pair.pB, pair.nid, false, needExtra);
+      const path = astarRoute(pair.pA, pair.pB, pair.nid, false, needExtra, pair.requiredInnerMask || 0);
       if (path) {
         commitPairInMemory(pair, path);
         continue;
       }
       let blockerPairIds = [];
       if (round < maxRounds && !routeTimedOut) {
-        const probePath = astarRoute(pair.pA, pair.pB, pair.nid, true, false);
+        const probePath = astarRoute(pair.pA, pair.pB, pair.nid, true, false, pair.requiredInnerMask || 0);
         if (probePath) {
           const blockers = new Set();
           for (const node of probePath) {
@@ -705,7 +716,7 @@ function runRipupLoop(pairsToRoute, maxRounds) {
               if (ripped) { rippedBack.push(ripped); ripups++; }
             }
             rebuildDynamicOcc();
-            const retryPath = astarRoute(pair.pA, pair.pB, pair.nid, false, needExtra);
+            const retryPath = astarRoute(pair.pA, pair.pB, pair.nid, false, needExtra, pair.requiredInnerMask || 0);
             if (retryPath) {
               commitPairInMemory(pair, retryPath);
               continue;
@@ -770,6 +781,15 @@ for (const net of netOrder) {
   }
 }
 
+const allSignalPairs = priorityPairs.concat(normalPairs);
+if (COPPER_LAYERS === 4) {
+  for (let i = 0; i < allSignalPairs.length; i++) {
+    // Force actual routed copper on both inner layers. With a single signal
+    // pair, that pair must traverse both; otherwise distribute obligations.
+    allSignalPairs[i].requiredInnerMask = allSignalPairs.length === 1 ? 3 : (i % 2 === 0 ? 1 : 2);
+  }
+}
+
 // 6A. Pre-bridge directly adjacent same-net SMD pins (e.g., QFN parallel +5V pins 20 mil apart),
 //     then route PRIORITY_NETS FIRST before plane vias lock tight corridors, and freeze them!
 let ripupCount = 0;
@@ -778,12 +798,12 @@ const allSigPairs = priorityPairs.concat(normalPairs);
 const directBridgedIds = new Set();
 for (const pair of allSigPairs) {
   const { pA, pB, net, nid } = pair;
-  if (pA.layer === pB.layer && (pA.layer === 1 || pA.layer === 2)) {
+  if (COPPER_LAYERS === 2 && pA.layer === pB.layer && layerIndex.has(pA.layer)) {
     const d = Math.hypot(pA.x - pB.x, pA.y - pB.y);
     if (d <= 28) {
       // Straight center-to-center bridge directly between adjacent same-net pads (no U-turn!)
       fixedLines.push({ net, layer: pA.layer, x1: pA.x, y1: pA.y, x2: pB.x, y2: pB.y, w: Math.max(FINE_ESCAPE_WIDTH, 5.0) });
-      markSegFixed(pA.layer === 2 ? 1 : 0, pA.x, pA.y, pB.x, pB.y, tcFixed, nid);
+      markSegFixed(layerIndex.get(pA.layer), pA.x, pA.y, pB.x, pB.y, tcFixed, nid);
       directBridgedIds.add(pair.pairId);
     }
   }
@@ -795,7 +815,7 @@ if (priorityPairsActive.length > 0) {
   const resA = runRipupLoop(priorityPairsActive, 8);
   ripupCount += resA.ripups;
   priorityFailed.push(...resA.failed);
-  for (const l of [0, 1]) {
+  for (let l = 0; l < LAYER_COUNT; l++) {
     const ownArr = occOwner[l];
     for (let i = 0; i < ownArr.length; i++) ownArr[i] = 0;
   }
@@ -818,7 +838,7 @@ const planeBridgeCounts = {};
 const planeViaFailed = [];
 
 function findPlaneViaTarget(tp, nid, maxRadiusCells) {
-  const lIdx = tp.layer === 2 ? 1 : 0;
+  const lIdx = layerIndex.get(tp.layer) ?? 0;
   for (let dist = 4; dist <= Math.min(20, maxRadiusCells); dist++) {
     const offsets = [[dist, 0], [-dist, 0], [0, dist], [0, -dist], [dist, dist], [-dist, -dist], [dist, -dist], [-dist, dist]];
     for (const [dx, dy] of offsets) {
@@ -848,13 +868,13 @@ function findPlaneViaTarget(tp, nid, maxRadiusCells) {
 
 for (const targetNet of PLANE_NETS) {
   const nid = netToId[targetNet] || 999;
-  const tPads = pads.filter(p => p.net === targetNet && (p.layer === 1 || p.layer === 2));
+  const tPads = pads.filter(p => p.net === targetNet && (p.layer === 1 || p.layer === 2 || p.layer === 12));
   const hasVia = new Set();
   let count = 0;
   let bridges = 0;
 
   for (const tp of tPads) {
-    const lIdx = tp.layer === 2 ? 1 : 0;
+    const lIdx = layerIndex.get(tp.layer) ?? 0;
     const target = findPlaneViaTarget(tp, nid, 44);
     if (!target) continue;
     if (target.mode === 'direct') {
@@ -865,7 +885,7 @@ for (const targetNet of PLANE_NETS) {
       const { segs, vias } = buildMiteredRuns(tp, { ex: target.vx, ey: target.vy }, target.path);
       for (const s of segs) {
         fixedLines.push({ net: targetNet, layer: s.layer, x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2, w: DEFAULT_SIGNAL_WIDTH });
-        markSegFixed(s.layer === 2 ? 1 : 0, s.x1, s.y1, s.x2, s.y2, tcFixed, nid);
+        markSegFixed(layerIndex.get(s.layer), s.x1, s.y1, s.x2, s.y2, tcFixed, nid);
       }
       for (const v of vias) commitFixedVia(targetNet, nid, v.x, v.y);
       commitFixedVia(targetNet, nid, target.vx, target.vy);
@@ -879,7 +899,7 @@ for (const targetNet of PLANE_NETS) {
     progressed = false;
     for (const tp of tPads) {
       if (hasVia.has(tp.idx)) continue;
-      const lIdx = tp.layer === 2 ? 1 : 0;
+      const lIdx = layerIndex.get(tp.layer) ?? 0;
       let best = null, bestD = 260;
       for (const nb of tPads) {
         if (!hasVia.has(nb.idx) || nb.layer !== tp.layer) continue;
@@ -910,7 +930,7 @@ for (const targetNet of PLANE_NETS) {
         const { segs, vias } = buildMiteredRuns(tp, nb, path);
         for (const s of segs) {
           fixedLines.push({ net: targetNet, layer: s.layer, x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2, w: DEFAULT_SIGNAL_WIDTH });
-          markSegFixed(s.layer === 2 ? 1 : 0, s.x1, s.y1, s.x2, s.y2, tcFixed, nid);
+          markSegFixed(layerIndex.get(s.layer), s.x1, s.y1, s.x2, s.y2, tcFixed, nid);
         }
         for (const v of vias) commitFixedVia(targetNet, nid, v.x, v.y);
         hasVia.add(tp.idx);
@@ -1092,6 +1112,11 @@ for (const v of vList) drcByType[v.errorType] = (drcByType[v.errorType] || 0) + 
 
 const totalPairs = priorityPairs.length + normalPairs.length;
 const routedPairs = totalPairs - failedPairs.length;
+const signalTrackCountsByLayer = Object.fromEntries(ACTIVE_LAYER_IDS.map(id => [id, (lines || []).filter(line => line.getState_Layer() === id).length]));
+const missingInnerSignalLayers = COPPER_LAYERS === 4 ? [15, 16].filter(id => signalTrackCountsByLayer[id] === 0) : [];
+if (missingInnerSignalLayers.length) {
+  operationWarnings.push({ stage: 'layerCoverage', error: `4L mode requires signal tracks on both inner layers; no tracks found on layer(s): ${missingInnerSignalLayers.join(', ')}.` });
+}
 if (routeTimedOut && !operationWarnings.some(item => item.stage === 'routing')) {
   operationWarnings.push({ stage: 'routing', error: `Elapsed time exceeded ${MAX_ROUTE_MS} ms; remaining pairs were not retried.` });
 }
@@ -1112,7 +1137,12 @@ return {
   lineCount: (lines || []).length,
   viaCount: (vias || []).length,
   copperLayers: COPPER_LAYERS,
-  signalLayers: [1, 2],
+  stackupActivationAccepted: layerActivation === true,
+  signalLayers: ACTIVE_LAYER_IDS,
+  activeCopperLayers: ACTIVE_LAYER_IDS,
+  signalTrackCountsByLayer,
+  missingInnerSignalLayers,
+  requiredInnerLayerRouting: COPPER_LAYERS === 4,
   maxRouteMs: MAX_ROUTE_MS,
   routeTimedOut,
   ratlineCount: rCount,

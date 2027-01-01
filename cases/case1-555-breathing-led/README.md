@@ -1,8 +1,8 @@
-# Case 1：锂电供电 Type-C 充电 555 呼吸灯板（Rev 1.1 · 4 层 `JLC04161H` 完整制造闭环）
+# Case 1：锂电供电 Type-C 充电 555 呼吸灯板（Rev 1.1 · 4 层 `JLC04161H`，内层走线待新引擎复测）
 
 ## 测试目标
 
-验证插件在官方热身场景下，从空白工程创建本地 `.eprj3`、检索真实 LCSC 基础库/优选库料号、绘制原理图、应用 **4 层 `JLC04161H`** 免费工艺规则、确定性正交 A\* 布线至 0 DRC、经 `hardware-reviewer` 独立总工审图闭环修复电气缺陷（Rev 1.0 `FAIL 6.4/10` → Rev 1.1 `PASS WITH WARNINGS 8.3/10`），并最终通过 `export_fab_pack.js` 导出完整制造包（Gerber / BOM / CPL / STEP）的端到端能力。
+验证插件在官方热身场景下，从空白工程创建本地 `.eprj3`、检索真实 LCSC 器件、绘制原理图、应用 **4 层 `JLC04161H`** 工艺规则，并以当前多层路由器完成四层布线、0 DRC、独立审图和制造包导出。旧版 Rev 1.1 的电气/审图/制造数据仍保留作历史记录，内层信号布线尚待新引擎复测。
 
 ## 可离线复现工程
 
@@ -18,14 +18,14 @@
   - `[B-03]` `R3` 由 `2 kΩ`（`600 mA`）改为基础库 `3.9 kΩ`（`C23018`，`I_CHG = 308 mA < 500 mA` PTC 保持电流，并将 `TP4056` 最坏功耗压至 `≤ 0.52 W`）。
   - `[B-04]` 直接从 `PCB1.epcb2` 封装定义、网表与 `CPL.csv` 核验 `LED0603-R-RD`（`C2286`）`Pad 1 = A(+)`、`Pad 2 = K(-)` 极性一致。
   - 同步补齐 `C6` `100 nF`（`C14663`）`U1.4` 退耦、加宽 `+5V`/`VBAT` 至 `15 mil`、重命名 `$1N32 → CHRG_LED_A`、显式标注全部 20 颗位号与正负极丝印。
-- **布线结果**：`route_ortho_astar.js`（**0% 自动布线**，`layers: 4`，4L 免费 `8/18 mil` 过孔，`5.0 mil` 信号 / `15.0 mil` 电源主干），耗时 **`4.00 s`**，**`28/28` 连通**、`GND` 过孔 **`18/18`**、`ripupCount: 0`、`ratlineCount: 0`、`drcTotal: 0`（`rebuiltPours: 4`, `drcState: "passed"`, `routeClean: true`）。
+- **历史布线记录（旧版路由器）**：曾记录 `28/28`、`18/18 GND`、`0 ratlines`、`0 DRC`，耗时 `4.00 s`。旧版 4L 路由器只在 Top/Bottom 搜索信号线，因此这条记录不证明 Inner1/Inner2 有信号线，也不作为本次真正四层布线验收证据。须用当前路由器重布后更新此节与制造文件。
 - **原理图 ERC 与全量网表**：ERC = `0` 错误；`verify_netlist_parity.js` **20/20 通过**（0 引脚不匹配）。
-- **制造包实机导出（`export_fab_pack.js`，耗时 `3.04 s`）**：
+- **历史制造包实机导出（旧版布线状态，耗时 `3.04 s`）**：该包需在新路由器完成四层复布后重新导出，不能作为新路由结果的制造交付物。
   - `Gerber.zip`（`70,706 B`，17 个 Gerber/钻孔/飞针文件，含 `GTL`/`G1`/`G2`/`GBL`/`GKO`/`DRL`）
   - `BOM.csv`（`2,284 B`，14 行 / 20 颗，全实库 LCSC C 号）
   - `CPL.csv`（`9,778 B`，`mm` 单位，20 颗顶层坐标）
   - `STEP`（`1,293,754 B`，AP214 `ISO-10303-21` 3D 装配体）
-- **独立审图结论**：[outputs/hardware_review.md](outputs/hardware_review.md) 给出 **`PASS WITH WARNINGS`（0 Blocker / 4 Warnings / `8.3 / 10`）**，通过 `7.5/10` 预投板门禁。
+- **历史独立审图结论**：[outputs/hardware_review.md](outputs/hardware_review.md) 给出 **`PASS WITH WARNINGS`（0 Blocker / 4 Warnings / `8.3 / 10`）**。新引擎重新布线后，必须刷新 DRC、图片和此审图报告，旧分数不能作为新布局的验收结果。
 
 ## 2D 渲染预览
 

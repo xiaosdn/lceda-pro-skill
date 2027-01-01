@@ -83,7 +83,8 @@ try {
   }
 
   stage = `activate ${layers}-layer stackup`;
-  await eda.pcb_Layer.setTheNumberOfCopperLayers(layers);
+  const stackupResult = await eda.pcb_Layer.setTheNumberOfCopperLayers(layers);
+  if (stackupResult !== true) throw new Error(`setTheNumberOfCopperLayers(${layers}) did not confirm success.`);
   stage = 'save rule configuration';
   const appliedResult = await eda.pcb_Drc.overwriteCurrentRuleConfiguration(ruleConfig);
   if (appliedResult === false) throw new Error('overwriteCurrentRuleConfiguration returned false.');
