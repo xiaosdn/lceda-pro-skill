@@ -9,6 +9,7 @@ const outputDirRaw = typeof cfg.outputDir === 'string' ? cfg.outputDir.trim() : 
 const includeStep = cfg.includeStep !== false;
 const includePdf = cfg.includePdf === true;
 const includePnp = cfg.includePnp !== false;
+const pnpUnit = cfg.pnpUnit === 'mil' ? 'mil' : 'mm';
 const includeBom = cfg.includeBom !== false;
 const errors = [];
 const files = [];
@@ -89,7 +90,7 @@ async function saveStage(stage, filename, produce) {
 
 await saveStage('gerber', `${boardName}_Gerber.zip`, () => eda.pcb_ManufactureData.getGerberFile(`${boardName}_Gerber`));
 if (includeBom) await saveStage('bom', `${boardName}_BOM.csv`, () => eda.pcb_ManufactureData.getBomFile(`${boardName}_BOM`, 'csv'));
-if (includePnp) await saveStage('pickAndPlace', `${boardName}_CPL.csv`, () => eda.pcb_ManufactureData.getPickAndPlaceFile(`${boardName}_CPL`, 'csv'));
+if (includePnp) await saveStage('pickAndPlace', `${boardName}_CPL.csv`, () => eda.pcb_ManufactureData.getPickAndPlaceFile(`${boardName}_CPL`, 'csv', pnpUnit));
 if (includeStep) await saveStage('step', `${boardName}.step`, () => eda.pcb_ManufactureData.get3DFile(`${boardName}_3D`, 'step', ['Component Model'], 'Outfit', true));
 if (includePdf) await saveStage('pcbPdf', `${boardName}_PCB.pdf`, () => eda.pcb_ManufactureData.getPdfFile(`${boardName}_PCB`));
 

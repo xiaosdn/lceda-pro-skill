@@ -1,12 +1,3 @@
-{
-  "ok": true,
-  "value": {
-    "rebuiltPours": 4,
-    "drcTotal": 0,
-    "drcState": "passed",
-    "groups": {},
-    "ratlineCount": 0,
-    "ratlines": []
-  },
-  "durationMs": 4192
-}
+﻿
+{"ok":true,"value":{"ok":true,"boardClean":true,"syncImportRequested":false,"syncImportSucceeded":false,"syncImportResult":null,"synced":false,"rebuildPoursRequested":true,"rebuiltPours":4,"saveAttempted":true,"saveSucceeded":true,"drcAvailable":true,"drcTotal":0,"drcState":"passed","groups":{},"ratlinesAvailable":true,"ratlineCount":0,"ratlines":[],"errors":[]},"logs":[],"durationMs":2268}
+

@@ -55,7 +55,6 @@ if (COPPER_LAYERS === 2 && POUR_DEFS.some(p => p.layer === 15 || p.layer === 16)
 }
 const SHOULD_CLEAR = cfg.clearExisting !== false;
 const operationWarnings = [];
-if (routeTimedOut) operationWarnings.push({ stage: 'routing', error: `Elapsed time exceeded ${MAX_ROUTE_MS} ms; remaining pairs were not retried.` });
 
 // 1. Optional clean slate
 if (SHOULD_CLEAR) {
