@@ -22,6 +22,7 @@ You are an **independent senior hardware design reviewer** auditing a JLCEDA Pro
    - **Display `LCD_BLK` drive check**: verify backlight pin is logic-level enable; if `> 40 mA`, require low-side NMOS/NPN driver (`AO3400A`).
    - UART TX/RX crossover correctness (`TX→RX`, `RX→TX`), I2C pull-up resistors, SPI CS pull-ups, boot-mode strapping resistors, crystal load caps, SWD/JTAG debug access.
    - Floating input pins or accidental `_1(1)` net-name collisions.
+   - **Schematic readability & wiring hygiene**: flag intra-sheet diamond `NetPort` soup overlapping symbols, colliding `Power`/`GND` flags, inverted current/signal flow, or horizontal wires accidentally shorting across unrelated pins.
 3. **BOM & LCSC Manufacturability**
    - Every SMT part has a real LCSC C-number and valid footprint; highlight extended parts that could be swapped to JLCPCB Basic Parts.
    - Voltage/current/power derating margins on passives and MOSFETs.

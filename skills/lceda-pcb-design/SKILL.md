@@ -12,10 +12,13 @@ Turn natural-language hardware requirements into a clean, manufacturable, zero-D
 1. **Freeze Spec Before Drawing**
    - Write down the power tree (input voltage -> regulators -> rails & current budget), MCU/IC pin allocation table, and key interfaces (USB, UART, I2C, SPI, ADC, RF) before placing parts.
    - Confirm verified LCSC C-numbers using `lceda-bom-sourcing`.
-2. **Modular Schematic Hygiene (No "Net-Label Soup")**
-   - Partition schematics into clear functional blocks: Power Input & Protection, Regulators, MCU/Core, Peripherals/Sensors, Connectors/Debug.
-   - Route clean orthogonal wires inside each block; use net labels only for inter-block connections, rails (`+5V`, `+3V3`, `GND`), and buses.
-   - Standardize net naming: uppercase, consistent rails (`GND` not mixed with `gnd`), avoid trailing indices like `P1_1` that can collide into `P1_1(1)` when duplicated.
+2. **Modular Schematic Drawing Standard (Human-Engineered Orthogonal Wiring — NO "Net-Port Soup")**
+   - **Partition into spaced horizontal/vertical functional bands** (e.g., `1. Power Input & Protection` → `2. Charger / Regulator` → `3. Core IC / MCU / Oscillator` → `4. Output / Peripherals`), each titled with a clean `eda.sch_PrimitiveText` section header.
+   - **Signal & Current Flow Convention**: Arrange components for **left-to-right signal flow** and **top-to-bottom current flow** (`+V` rail at top → load/LED/pull-up → transistor/IC → `GND` at bottom). Rotate passives/LEDs/MOSFETs so pins naturally face their connected rails instead of twisting wires around bodies.
+   - **Real Orthogonal Wires First (`eda.sch_PrimitiveWire.create(pts, net)`)**: Connect all components inside each functional block with continuous, clean orthogonal green wires. Pass the net name directly on `eda.sch_PrimitiveWire.create(pts, net)` rather than spamming detached stubs.
+   - **NEVER Spam Giant Diamond `NetPort`s (`createNetPort`)**: Do **not** attach `createNetPort` symbols onto adjacent pins inside the same sheet/block (they overlap symbol outlines and produce unreadable "net-port soup"). Reserve `createNetPort` strictly for true cross-sheet or hierarchical interfaces.
+   - **Power & Ground Flag Hygiene**: Place `Power` flags (`+5V`, `+3V3`, `VBAT`) pointing **UP** (`rotation = 0`) above supply buses, and `Ground` flags (`GND`) pointing **DOWN** (`rotation = 0`) below return pins (only invert `180°` for top-edge shield pins when clear of overhead buses). Keep generous spacing so no upper `GND` flag collides with a lower `Power` flag, no designator/value text overlaps another symbol, and no horizontal bus cuts across unrelated pins (e.g., USB-C top shell `GND` pins).
+   - **Standardize Net Naming**: Uppercase, consistent rails (`GND` not mixed with `gnd`), explicit functional names (rename auto-generated `$1Nxx` nets), avoid trailing indices like `P1_1` that can collide into `P1_1(1)` when duplicated.
 3. **Mandatory Electrical Safeguards**
    - Decoupling capacitors (typically 100nF + bulk 4.7uF–10uF) on every power pin/rail.
    - I2C pull-ups (typically 2.2k–4.7k), reset pull-up/RC, boot pin strapping, USB-C CC1/CC2 5.1k pull-downs (for UFP/sink), ESD protection on external connectors.
